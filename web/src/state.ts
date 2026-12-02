@@ -40,10 +40,13 @@ export const canDim = (l: Light) => l.kind !== 'onoff' && (l.caps.brightness || 
 export const isStrip = (l: Light | undefined) => !!l && l.kind === 'strip';
 export const canTake = (l: Light, c: C) => avail(l) && canDim(l) && (isW(c) ? canWhite(l) : canColor(l));
 export const roomOf = (id: string) => S.rooms.find((r) => r.id === id);
-export const roomLights = (r: Room) => r.lightIds.map(light).filter((l): l is Light => !!l);
+/** Lights hidden in settings (`hiddenLights`) are left out of the whole UI. */
+export const hidden = (id: string) => !!S.settings.hiddenLights?.includes(id);
+export const shownLights = () => [...S.lights.values()].filter((l) => !hidden(l.id));
+export const roomLights = (r: Room) => r.lightIds.filter((id) => !hidden(id)).map(light).filter((l): l is Light => !!l);
 export const roomIds = (rid: string) => { const r = roomOf(rid); return r ? roomLights(r).filter(avail).map((l) => l.id) : []; };
 export const dimIds = (rid: string) => { const r = roomOf(rid); return r ? roomLights(r).filter((l) => avail(l) && canDim(l)).map((l) => l.id) : []; };
-export const visibleRooms = () => S.rooms.filter((r) => !r.hidden).sort((a, b) => a.order - b.order);
+export const visibleRooms = () => S.rooms.filter((r) => !r.hidden && (!r.lightIds.length || roomLights(r).length > 0)).sort((a, b) => a.order - b.order);
 
 // white on the disc: the disc runs K0..K1; each light maps that onto its own min..max kelvin
 const kRange = (l: Light): [number, number] => [l.minKelvin ?? K0, l.maxKelvin ?? K1];
@@ -122,11 +125,17 @@ export function settle(now = performance.now()): boolean {
 export function applySnapshot(s: Snapshot) {
   S.rooms = s.rooms; S.scenes = s.scenes ?? []; S.sources = s.sources ?? []; S.sun = s.sun ?? null; S.effects = s.effects ?? [];
   S.lights = new Map(s.lights.map((l) => [l.id, l]));
-  for (const id of [...S.sel]) if (!S.lights.has(id)) S.sel.delete(id);
+  dropGone();
   S.ready = true;
 }
+/** Forget selected lights that went away or got hidden. */
+export function dropGone() { for (const id of [...S.sel]) if (!S.lights.has(id) || hidden(id)) S.sel.delete(id); }
+/** `lights` patches: changed fields; `null` means the field went away (e.g. hs after a switch to white). */
 export function applyPatches(ps: LightPatch[]) {
-  for (const p of ps) { const l = S.lights.get(p.id); if (l) Object.assign(l, p); }
+  for (const p of ps) {
+    const l = S.lights.get(p.id) as Record<string, unknown> | undefined; if (!l) continue;
+    for (const [k, v] of Object.entries(p)) { if (v === null) delete l[k]; else l[k] = v; }
+  }
 }
 
 /* ---------- groups: follow the selection order; a strip is always its own group ---------- */

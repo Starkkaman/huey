@@ -73,7 +73,7 @@
       <div class="mo-sub" id="driftSub">
         <label class="sl"><span class="lblrow"><span class="kick">Cycle length</span><span class="v" id="lapV"></span></span><input type="range" class="rng" id="lapR" min="0" max="100" step="1" aria-label="Cycle length"></label>
         <div class="kick lab2">Spread</div>
-        <div class="seg sm wrap" id="spreadSeg" role="group" aria-label="Spread"><button data-v="together" aria-pressed="true">Together</button><button data-v="stagger" aria-pressed="false">Staggered across rooms</button></div>
+        <div class="seg sm wrap" id="spreadSeg" role="group" aria-label="Spread"><button data-v="together" aria-pressed="true">Together</button><button data-v="staggered" aria-pressed="false">Staggered across rooms</button></div>
       </div>
     </section>
     <section class="fxs" id="sSync">
@@ -85,11 +85,11 @@
         <div class="kick lab2">Rooms that follow</div>
         <div class="chips" id="syncRooms" role="group" aria-label="Rooms that follow"></div>
         <div class="kick lab2">Colour range</div>
-        <div class="seg sm" id="rangeSeg" role="group" aria-label="Colour range"><button data-v="true" aria-pressed="false">True colours</button><button data-v="soft" aria-pressed="true">Softened</button><button data-v="pastel" aria-pressed="false">Pastel</button></div>
+        <div class="seg sm" id="rangeSeg" role="group" aria-label="Colour range"><button data-v="true" aria-pressed="false">True colours</button><button data-v="softened" aria-pressed="true">Softened</button><button data-v="pastel" aria-pressed="false">Pastel</button></div>
         <label class="sl"><span class="lblrow"><span class="kick">Max saturation</span><span class="v" id="satV"></span></span><input type="range" class="rng" id="satR" min="20" max="100" step="5" aria-label="Max saturation"></label>
         <label class="sl"><span class="lblrow"><span class="kick">Keep it dim</span><span class="v" id="capV"></span></span><input type="range" class="rng" id="capR" min="5" max="100" step="5" aria-label="Brightness cap"></label>
         <div class="kick lab2">Update</div>
-        <div class="seg sm wrap" id="methSeg" role="group" aria-label="Update method"><button data-v="change" aria-pressed="true">On change</button><button data-v="every" aria-pressed="false">Every N seconds</button><button data-v="smooth" aria-pressed="false">Smooth follow</button></div>
+        <div class="seg sm wrap" id="methSeg" role="group" aria-label="Update method"><button data-v="change" aria-pressed="true">On change</button><button data-v="interval" aria-pressed="false">Every N seconds</button><button data-v="smooth" aria-pressed="false">Smooth follow</button></div>
         <label class="sl" id="everyRow"><span class="lblrow"><span class="kick">Interval</span><span class="v" id="everyV"></span></span><input type="range" class="rng" id="everyR" min="2" max="30" step="1" aria-label="Update interval"></label>
         <label class="sl"><span class="lblrow"><span class="kick">Transition</span><span class="v" id="trV"></span></span><input type="range" class="rng" id="trR" min="0.5" max="5" step="0.5" aria-label="Transition"></label>
         <button class="mo slim" id="pauseT" aria-pressed="true"><span class="tx"><b>Pause when paused</b><span class="sub">Hold the colours while the source is paused</span></span><span class="sw"></span></button>

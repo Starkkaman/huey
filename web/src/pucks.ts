@@ -6,7 +6,7 @@ import { fixSvg } from './icons';
 import { el, toast } from './dom';
 import { OFF, applyAll, collapsed, hOff, push, sendBri, sendStrip, slots } from './harmony';
 import {
-  L, S, allIds, avail, canDim, cur, curB, followLights, hasStrip, isOn, isStrip, NS, rgbL, runOf, setStripPv, shown, stopsOf, touch, type Group,
+  L, S, allIds, avail, canDim, cur, curB, followLights, hasStrip, isOn, isStrip, NS, rgbL, runOf, setStripPv, shown, shownLights, stopsOf, touch, type Group,
 } from './state';
 import type { Wheel } from './wheel';
 
@@ -178,7 +178,7 @@ export function renderHouseDots() {
   hdots ??= W.wrap.appendChild(el('div', 'hdots'));
   if (S.sel.size) { if (hdots.firstChild) hdots.innerHTML = ''; return; }
   const placed: { x: number; y: number }[] = [], frag = document.createDocumentFragment();
-  for (const l of S.lights.values()) {
+  for (const l of shownLights()) {
     if (!avail(l) || !isOn(l) || !S.rooms.some((r) => r.id === l.roomId && !r.hidden)) continue;
     const c: C = canDim(l) ? cur(l) : { k: 2600, y: 0 }, rgb = rgbL(l); let p = W.ptOf(c);
     for (let k = 1; k < 14 && placed.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < 13); k++) { const o = W.ptOf(c), a = k * 2.4; p = { x: o.x + 8 * Math.sqrt(k) * Math.cos(a), y: o.y + 8 * Math.sqrt(k) * Math.sin(a) }; }
@@ -260,7 +260,7 @@ function arcAndGlow() {
     W.showBri(v, stops, true, `BRIGHTNESS ${v}%`);
     if (!(fN % 2)) W.setGlow(glowOn && litD.length ? stops : [], v / 100);
   } else {
-    const lit = [...S.lights.values()].filter((l) => avail(l) && isOn(l) && canDim(l)), hv = lit.length ? Math.round(lit.reduce((a, l) => a + curB(l), 0) / lit.length) : 0;
+    const lit = shownLights().filter((l) => avail(l) && isOn(l) && canDim(l)), hv = lit.length ? Math.round(lit.reduce((a, l) => a + curB(l), 0) / lit.length) : 0;
     W.showBri(hv, [CREAM()], false, S.sel.size ? 'ON/OFF ONLY' : `HOUSE ${hv}%`);
     if (!(fN % 2)) W.setGlow(glowOn && lit.length ? lit.slice(0, 6).map((l) => rgbOf(cur(l))) : [], hv / 250);
   }

@@ -22,11 +22,14 @@ const EFX: { k: string; name: string; pv: string; dur?: boolean; d: (c: Cfg) => 
   { k: 'party', name: 'Party', pv: 'party', d: () => 'Colour hops. Bulbs update about once a second' },
   { k: 'rainbow', name: 'Rainbow loop', pv: 'rainbow', d: () => 'The whole wheel, round and round' },
 ];
+// UI values: speed slider 0..100 (50 = 1×), intensity %, duration min; sent as PROTOCOL "Effect params"
 type Cfg = { speed: number; intensity: number; duration: number };
-const cfg: Record<string, Cfg> = Object.fromEntries(EFX.map((e) => [e.k, { speed: 1, intensity: 60, duration: 20 }]));
+const cfg: Record<string, Cfg> = Object.fromEntries(EFX.map((e) => [e.k, { speed: 50, intensity: 60, duration: 20 }]));
+const fxParams = (e: { k: string; dur?: boolean }, c: Cfg): Params =>
+  ({ speed: c.speed / 100, intensity: c.intensity / 100, ...(e.dur ? { durationMin: c.duration } : {}) });
 const drift = { lap: 20, spread: 'together' };
-const sync = { source: '', rooms: new Set<string>(), range: 'soft', maxSat: 80, cap: 40, method: 'change', every: 8, transition: 2, pause: true };
-const wl = { speed: 128, intensity: 128, palette: '* Color Gradient' };
+const sync = { source: '', rooms: new Set<string>(), range: 'softened', maxSat: 80, cap: 40, method: 'change', every: 8, transition: 2, pause: true };
+const wl = { speed: 128, intensity: 128, palette: '' };
 // featured native effects (WLED names) with their animated preview
 const WFX: [string, string][] = [['Solid', 'solid'], ['Fire 2012', 'fire'], ['Pacifica', 'pacifica'], ['Aurora', 'aurora'], ['Rainbow', 'rainbow'], ['Colorloop', 'colorloop'],
   ['Twinkle', 'twinkle'], ['Chase', 'chase'], ['Breathe', 'breathe'], ['Lightning', 'lightning'], ['Plasma', 'plasma'], ['Meteor', 'meteor']];
@@ -40,7 +43,7 @@ export function fxName(effect: string) {
   if (effect === 'sync') return 'Colour sync';
   const e = EFX.find((x) => x.k === effect); if (e) return e.name;
   const n = S.effects.find((x) => x.effect === effect && x.native);
-  return n ? String(n.params.name ?? effect) : effect === 'native' ? 'Strip effect' : effect;
+  return n ? String(n.params.fx ?? effect) : effect === 'native' ? 'Strip effect' : effect;
 }
 const running = (effect: string) => S.effects.find((e) => e.effect === effect && !e.native);
 const nativeRun = () => S.effects.find((e) => e.native || e.effect === 'native');
@@ -59,10 +62,11 @@ const spOf = (v: number) => Math.round(Math.pow(2, (v - 50) / 25) * 100) / 100; 
 const spTxt = (s: number) => (s >= 1 ? s.toFixed(s % 1 ? 1 : 0) : s.toFixed(2).replace(/0$/, '')) + '×';
 const inp = (id: string) => $(id) as HTMLInputElement;
 let fxTab: 'lights' | 'strip' = 'lights', fxOpen: string | null = null;
+const NO_SRC = 'No colour sources yet — set one up in Settings';
 
-const syncParams = (): Params => ({ source: sync.source, range: sync.range, maxSat: sync.maxSat, cap: sync.cap, method: sync.method, every: sync.every, transition: sync.transition, pause: sync.pause });
+const syncParams = (): Params => ({ sourceId: sync.source, range: sync.range, maxSat: sync.maxSat / 100, cap: sync.cap / 100, method: sync.method, everyS: sync.every, transitionS: sync.transition, pauseWhenPaused: sync.pause });
 const syncIds = () => [...sync.rooms].flatMap(dimIds).filter((id) => canColor(light(id)!));
-const wlParams = (name: string): Params => ({ name, speed: wl.speed, intensity: wl.intensity, palette: wl.palette });
+const wlParams = (fx: string): Params => ({ fx, speed: wl.speed, intensity: wl.intensity, ...(wl.palette ? { palette: wl.palette } : {}) });
 
 export function initEffects(h: FxHooks) {
   H = h;
@@ -77,14 +81,14 @@ export function initEffects(h: FxHooks) {
     const r = running('drift'); if (r) { stop(r); return; }
     const ids = pickIds().filter((id) => canColor(light(id)!));
     if (!ids.length) { toast(pickIds().length ? "These lights can't do colour" : 'Pick what should drift first'); return; }
-    start('drift', ids, { lap: drift.lap, spread: drift.spread });
+    start('drift', ids, { lapMin: drift.lap, spread: drift.spread });
   };
-  inp('#lapR').oninput = () => { drift.lap = lapOf(+inp('#lapR').value); params(running('drift'), { lap: drift.lap }); renderFx(); };
+  inp('#lapR').oninput = () => { drift.lap = lapOf(+inp('#lapR').value); params(running('drift'), { lapMin: drift.lap }); renderFx(); };
   $$('#spreadSeg button').forEach((b) => (b.onclick = () => { drift.spread = b.dataset.v!; params(running('drift'), { spread: drift.spread }); renderFx(); }));
   // Colour sync
   $('#syncT').onclick = () => {
     const r = running('sync'); if (r) { stop(r); return; }
-    if (!S.sources.length) { toast('No colour sources yet: add one in Settings'); return; }
+    if (!S.sources.length) { toast(NO_SRC); return; }
     if (!sync.rooms.size) { toast('Pick the rooms that should follow first'); return; }
     start('sync', syncIds(), syncParams());
   };
@@ -107,12 +111,12 @@ export function initEffects(h: FxHooks) {
     const go = () => {
       const ids = pickIds(); fxOpen = e.k;
       if (!ids.length) { toast(H.isTab() ? 'Pick rooms on the right, then start it' : 'Pick rooms on the wheel, then start it'); renderFx(); return; }
-      start(e.k, ids, { ...c }); renderFx();
+      start(e.k, ids, fxParams(e, c)); renderFx();
     };
-    const tweak = () => { params(running(e.k), { ...c }); renderFx(); };
+    const tweak = () => { params(running(e.k), fxParams(e, c)); renderFx(); };
     (card.querySelector('.fxc-main') as HTMLElement).onclick = () => { if (running(e.k)) { fxOpen = fxOpen === e.k ? null : e.k; renderFx(); return; } go(); };
     const q = (s: string) => card.querySelector(s) as HTMLInputElement;
-    q('.sr').oninput = () => { c.speed = spOf(+q('.sr').value); tweak(); };
+    q('.sr').oninput = () => { c.speed = +q('.sr').value; tweak(); };
     q('.ir').oninput = () => { c.intensity = +q('.ir').value; tweak(); };
     if (e.dur) q('.dr').oninput = () => { c.duration = +q('.dr').value; tweak(); };
     (card.querySelector('.stop') as HTMLElement).onclick = () => stop(running(e.k));
@@ -127,18 +131,19 @@ export function initEffects(h: FxHooks) {
     const q = inp('#wSearch').value.trim().toLowerCase(), box = $('#wRes'); box.replaceChildren(); if (!q) return;
     const hits = stripEffects().filter((n) => n.toLowerCase().includes(q)), r = nativeRun();
     for (const n of hits.slice(0, 8)) {
-      const b = el('button', 'chip'); b.textContent = n; b.setAttribute('aria-pressed', String(r?.params.name === n));
+      const b = el('button', 'chip'); b.textContent = n; b.setAttribute('aria-pressed', String(r?.params.fx === n));
       b.onclick = () => { startNative(n); inp('#wSearch').value = ''; box.replaceChildren(); }; box.append(b);
     }
     box.append(el('span', 'kick wcount', hits.length ? `${hits.length} match${hits.length > 1 ? 'es' : ''}${hits.length > 8 ? ' · showing 8' : ''}` : 'No effect by that name'));
   };
   $$('#fxSheet .rng').forEach((r) => r.addEventListener('input', () => rngP(r as HTMLInputElement)));
 }
-const stripEffects = () => [...new Set(selStrips().flatMap((s) => s.caps.effects ?? []))];
-const stripPalettes = () => [...new Set(selStrips().flatMap((s) => s.caps.palettes ?? []))];
+// the strip's own lists (caps); the static featured lists only when the strip reports none
+const stripEffects = () => { const fx = [...new Set(selStrips().flatMap((s) => s.caps.effects ?? []))]; return fx.length ? fx : WFX.map(([n]) => n); };
+const stripPalettes = () => { const p = [...new Set(selStrips().flatMap((s) => s.caps.palettes ?? []))]; return p.length ? p : Object.keys(WPAL); };
 function startNative(name: string) {
   const ids = selStrips().map((s) => s.id); if (!ids.length) return;
-  const r = nativeRun(); if (r && r.params.name === name) { stop(r); return; }
+  const r = nativeRun(); if (r && r.params.fx === name) { stop(r); return; }
   start('native', ids, wlParams(name));
 }
 
@@ -147,12 +152,14 @@ function buildStripTab() {
   const fx = stripEffects(), pals = stripPalettes(), s = JSON.stringify([fx, pals]); if (s === wSig) return; wSig = s;
   const lc = new Set(fx.map((n) => n.toLowerCase()));
   const leds = (n: number) => Array.from({ length: n }, (_, i) => `<i style="--i:${i}"></i>`).join('');
-  $('#wGrid').replaceChildren(...WFX.filter(([n]) => lc.has(n.toLowerCase())).map(([n, k]) => {
+  const feat = WFX.filter(([n]) => lc.has(n.toLowerCase())), tiles = feat.length ? feat : fx.slice(0, 12).map((n): [string, string] => [n, 'solid']);
+  $('#wGrid').replaceChildren(...tiles.map(([n, k]) => {
     const real = fx.find((x) => x.toLowerCase() === n.toLowerCase())!;
     const b = el('button', 'wt', `<span class="led lp-${k}">${leds(11)}</span><span class="wt-n"></span>`); b.dataset.w = real;
     b.querySelector('.wt-n')!.textContent = real; b.setAttribute('aria-pressed', 'false'); b.onclick = () => startNative(real); return b;
   }));
   const known = pals.filter((p) => p in WPAL), show = known.length ? known : pals.slice(0, 8);
+  if (!wl.palette || !pals.includes(wl.palette)) wl.palette = pals.includes('* Color Gradient') ? '* Color Gradient' : show[0] ?? '';
   $('#wPal').replaceChildren(...show.map((p) => {
     const b = el('button', 'chip pal', '<i></i><span></span>'); b.dataset.p = p; b.lastChild!.textContent = p;
     const bg = WPAL[p]; if (bg) (b.firstChild as HTMLElement).style.background = bg;
@@ -194,13 +201,13 @@ export function renderFx() {
   const src = S.sources.find((x) => x.id === sync.source);
   $('#syncT').setAttribute('aria-pressed', String(!!sr)); $('#syncSub').classList.toggle('show', !!sr || !!S.sources.length);
   $('#syncB').textContent = src ? 'Sync with ' + src.name : 'Colour sync';
-  $('#syncS').textContent = sr ? `${roomsOf(sr.lightIds)} follow ${src?.name ?? 'the source'}` : S.sources.length ? 'Rooms take their colours from a source' : 'No colour sources yet';
+  $('#syncS').textContent = sr ? `${roomsOf(sr.lightIds)} follow ${src?.name ?? 'the source'}` : S.sources.length ? 'Rooms take their colours from a source' : NO_SRC;
   $('#syncSrcK').textContent = src ? `${src.kind === 'artwork' ? 'Artwork' : 'Sensor'} · ${src.entityId}` : '';
   $$('#syncSrc .chip').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.src === sync.source)));
   $$('#syncRooms .chip').forEach((b) => b.setAttribute('aria-pressed', String(sync.rooms.has(b.dataset.room!))));
   $$('#rangeSeg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === sync.range)));
   $$('#methSeg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === sync.method)));
-  $('#everyRow').hidden = sync.method !== 'every';
+  $('#everyRow').hidden = sync.method !== 'interval';
   inp('#satR').value = String(sync.maxSat); $('#satV').textContent = sync.maxSat + '%';
   inp('#capR').value = String(sync.cap); $('#capV').textContent = sync.cap >= 100 ? 'No cap' : 'Never above ' + sync.cap + '%';
   inp('#everyR').value = String(sync.every); $('#everyV').textContent = 'Every ' + sync.every + ' s';
@@ -211,7 +218,7 @@ export function renderFx() {
     const k = card.dataset.k!, e = EFX.find((x) => x.k === k)!, c = cfg[k]!, run = running(k), open = fxOpen === k;
     card.classList.toggle('running', !!run); card.classList.toggle('open', open); card.querySelector('.fxc-main')!.setAttribute('aria-expanded', String(open));
     card.querySelector('.fxc-d')!.textContent = e.d(c);
-    card.querySelector('.sv')!.textContent = spTxt(c.speed) + (k === 'party' && c.speed > 1 ? ' · capped at 1 hop/s' : '');
+    const sp = spOf(c.speed); card.querySelector('.sv')!.textContent = spTxt(sp) + (k === 'party' && sp > 1 ? ' · capped at 1 hop/s' : '');
     card.querySelector('.iv')!.textContent = c.intensity + '%'; if (e.dur) card.querySelector('.dv')!.textContent = c.duration + ' min';
     card.querySelector('.fxc-st')!.textContent = run ? 'On ' + roomsOf(run.lightIds) : names ? 'Start on ' + names + (strip ? ' (the strip runs its own twin)' : '') : 'Pick rooms first';
     (card.querySelector('.stop') as HTMLElement).hidden = !run; (card.querySelector('.startb') as HTMLElement).hidden = !!run;
@@ -226,12 +233,12 @@ export function renderFx() {
   const s0 = selStrips()[0], st = s0 ? stopsOf(s0.id) : [];
   $('#wHint').textContent = st.length === 1 ? '1 colour · solid' : st.length ? st.length + ' colours' : '';
   const nr = nativeRun();
-  $$('#wGrid .wt').forEach((b) => b.setAttribute('aria-pressed', String(nr?.params.name === b.dataset.w)));
+  $$('#wGrid .wt').forEach((b) => b.setAttribute('aria-pressed', String(nr?.params.fx === b.dataset.w)));
   if (st.length) { $('#wGrid').style.setProperty('--s1', gradCss([st[0]!])); $('#wGrid').style.setProperty('--s2', gradCss([st[Math.min(1, st.length - 1)]!])); }
-  $('#wSt').textContent = nr ? `Running on the strip · ${String(nr.params.name ?? '')}` : 'Tap an effect to run it on the strip';
+  $('#wSt').textContent = nr ? `Running on the strip · ${String(nr.params.fx ?? '')}` : 'Tap an effect to run it on the strip';
   $('#wStop').hidden = !nr;
   inp('#wSpR').value = String(wl.speed); $('#wSpV').textContent = String(wl.speed); inp('#wInR').value = String(wl.intensity); $('#wInV').textContent = String(wl.intensity);
   $$('#wPal .pal').forEach((b) => { b.setAttribute('aria-pressed', String(wl.palette === b.dataset.p)); if (b.dataset.p === '* Color Gradient' && st.length) (b.firstChild as HTMLElement).style.background = gradCss(st); });
   $('#fxKick').textContent = names ? 'For ' + names : 'Nothing picked';
-    $$('#fxSheet .rng').forEach((r) => rngP(r as HTMLInputElement));
+  $$('#fxSheet .rng').forEach((r) => rngP(r as HTMLInputElement));
 }

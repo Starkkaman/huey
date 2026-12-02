@@ -2,8 +2,8 @@
    the strips' compact "Colours N" key with its popover). Always there, always the same height: nothing below moves. */
 import { css, clamp, isW, rgbOf } from './colour';
 import { $, $$, el, toast } from './dom';
-import { HM, OFF, applyAll, hsvg, nSlots, sendStrip } from './harmony';
-import { L, S, avail, canDim, cur, isOn, isStrip, nStops, roomIds, roomOf, runOf, selLights, selStrips, setStripPv, stopsOf, touch } from './state';
+import { HM, OFF, applyAll, hsvg, nSlots, wireHs } from './harmony';
+import { L, S, avail, canDim, cur, isOn, isStrip, nStops, rememberStops, roomIds, roomOf, runOf, selLights, selStrips, setStripPv, stopsOf, touch } from './state';
 import { send, unqueue } from './ws';
 
 export interface RowHooks { selChanged(): void; renderAll(): void; pickMsg(): string; isTab(): boolean; fxName(e: string): string }
@@ -44,9 +44,8 @@ const stripN = () => { const s = selStrips()[0]; return s ? stopsOf(s.id).length
 function setN(n: number) {
   for (const s of selStrips()) {
     const st = nStops(s.id, clamp(n, 1, s.caps.maxStops ?? 5));
-    setStripPv(s.id, st); touch(s.id); unqueue([s.id]);
-    send({ type: 'stops', lightId: s.id, stops: st.map((c) => { const q = isW(c) ? { h: 0, s: 0 } : c; return [q.h, q.s / 100]; }) });
-    sendStrip(s.id, st);
+    setStripPv(s.id, st); touch(s.id); unqueue([s.id]); rememberStops(s.id, st);
+    send({ type: 'stops', lightId: s.id, stops: st.map(wireHs) }); // only `stops`: the gradient's length is the point
   }
   if (S.mode !== 'free') applyAll(true);
   H.selChanged();
