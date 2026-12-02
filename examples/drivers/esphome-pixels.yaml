@@ -11,7 +11,7 @@ caps:
   colour: true
   white: false                        # RGB-only strip: no colour temperature
   brightness: true
-  max_stops: 5
+  max_stops: 3
   effects: [Rainbow, Twinkle]         # names of the effects in the ESPHome light config
 min_interval_ms: 150
 actions:

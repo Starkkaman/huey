@@ -4,7 +4,8 @@ import type { Hs, Palette, Settings, SourceSetting, Theme } from './protocol.js'
 export const DEFAULT_MIN_INTERVAL_MS = 400;
 export const MIN_INTERVAL_FLOOR_MS = 50;
 export const MIN_INTERVAL_CEIL_MS = 10_000;
-export const MAX_STOPS = 5;
+/** Most stops a strip gradient has (since 0.1.6; 4–5 stop gradients were removed). */
+export const MAX_STOPS = 3;
 export const TRANSITION_RATIO_MIN = 0.1;
 export const TRANSITION_RATIO_MAX = 1;
 
@@ -163,7 +164,9 @@ export function loadSettings(raw: unknown): Settings {
   if (!isObj(raw)) return s;
   for (const [k, v] of Object.entries(raw)) {
     try {
-      s = applySettingsPatch(s, { [k]: v });
+      // Stop counts saved before 0.1.6 could be 4–5: they count as the most there is now.
+      const val = k === 'stripStops' && isObj(v) ? Object.fromEntries(Object.entries(v).map(([id, n]) => [id, typeof n === 'number' && n > MAX_STOPS ? MAX_STOPS : n])) : v;
+      s = applySettingsPatch(s, { [k]: val });
     } catch {
       /* drop invalid stored value */
     }

@@ -1,14 +1,13 @@
 // WLED driver (docs/SPEC.md → Drivers → wled): lights of the `wled` integration.
 // - Colour, white, brightness and power go through HA's light.turn_on / turn_off (keeps HA in sync).
-// - Strip gradients and native effects go to the device's JSON API (http://<host>/json/state):
-//   1 stop = solid colour; 2–3 stops = segment colours + the "* Color Gradient" palette (looked up by name);
-//   4–5 stops = every LED of the segment painted directly ("i", per-LED API; offered from WLED 0.14 as before): the
-//   painting is the final state (no palette file, no flash writes). Every change, drag frames and the last value
-//   alike, is {tt: 0, seg: [{id, i}]} only; "i" freezes the segment (WLED does not save painted LEDs: a restart
-//   forgets them, so a lost painting is repainted once when the host reconnects or turns out to have restarted).
-//   Leaving painted mode (1–3 stops, a solid colour, a native effect) sends frz: false in the same post (tt: 0
-//   while the segment is frozen: no effect blend). Older firmware falls back to 3 stops with a toast. All state
-//   writes to a host go through one queue, in call order.
+// - Strip gradients and native effects go to the device's JSON API (http://<host>/json/state). Strips take 1–3 stops
+//   (since 0.1.6; longer lists are cut to their first 3): 1 stop = solid colour; 2–3 stops = segment colours + the
+//   "* Color Gradient" palette (looked up by name). A command that asks for a transition (engine steps, a user change
+//   with one) fades with WLED's one-call transition tt = round(seconds × 10); one without (direct drags: the rate
+//   limiter's filled-in transition) sends no tt. Every gradient, solid colour or native effect post carries frz: false
+//   in its segment object (a segment frozen by an older Huey's per-LED painting or by someone else recovers), and
+//   tt: 0 while the segment is known frozen (no effect blend from the frozen frame). All state writes to a host go
+//   through one queue, in call order.
 // - The "Palette" effect is sent still and spread once over the strip: sx 0, c1 (rotation) 0, o1–o3 off and ix
 //   (size) from the effect's /json/fxdata defaults (112 when unknown); older firmware ignores c1/o1–o3.
 // - Segments: a segment light (unique_id "<mac>_<seg>") is a strip on its segment; the main light
@@ -30,9 +29,8 @@ export const GRADIENT_PALETTE = '* Color Gradient';
 export const GRADIENT_EFFECT = 'Palette';
 /** Size (ix) of the Palette effect when /json/fxdata has no default: one full spread over a 1D strip. */
 export const GRADIENT_SIZE = 112;
-/** At most this many LEDs per per-LED ("i") post; longer segments are painted in several posts. */
-export const LEDS_PER_POST = 256;
-export const FALLBACK_TOAST = 'This strip supports up to 3 colours';
+/** Most stops a WLED strip takes (1 = solid colour, 2–3 = Color Gradient). */
+export const WLED_MAX_STOPS = 3;
 
 export interface WledHooks {
   toast(text: string, kind?: 'info' | 'error'): void;
@@ -66,9 +64,6 @@ export interface NativeEffect {
 
 interface WledSeg {
   id?: number;
-  start?: number;
-  stop?: number;
-  len?: number;
   col?: number[][];
   fx?: number;
   pal?: number;
@@ -78,11 +73,7 @@ interface WledSeg {
 
 interface WledInfo {
   ver?: string;
-  /** Seconds since the device started. */
-  uptime?: number;
-  cpalcount?: number;
-  palcount?: number;
-  leds?: { count?: number; cct?: boolean | number; rgbw?: boolean; lc?: number; seglc?: number[] };
+  leds?: { cct?: boolean | number; rgbw?: boolean; lc?: number; seglc?: number[] };
 }
 
 interface Host {
@@ -94,18 +85,8 @@ interface Host {
   effects: string[];
   palettes: string[];
   segIds: number[];
-  /** WLED ≥ 0.14 (or cpalcount in /json/info): 4–5 stop gradients are offered (with per-LED writes). */
-  customPalettes: boolean;
-  /** Per-LED "i" writes (WLED ≥ 0.10): how 4–5 stops are painted. */
-  perLed: boolean;
-  /** LEDs per segment id (stop - start from /json/state). */
-  segLens: Map<number, number>;
-  /** Effect (fx) per segment id: from /json/state, then from our own writes. */
-  segFx: Map<number, number>;
-  /** Segments frozen with our 4–5 stop painting (from our "i" writes, or seen frozen with 4–5 stops stored) and
-   * when (clock ms), until a write unfreezes them or the painting is found lost. */
-  painted: Map<number, number>;
-  /** Segments known frozen (any freezer): from /json/state, then from our own writes. */
+  /** Segments known frozen (an older Huey's per-LED painting or anyone else): from /json/state, then from our own
+   * writes. */
   frozen: Set<number>;
   /** Tail of the state write queue (all state writes run one after another, in order). */
   queue: Promise<void>;
@@ -116,7 +97,7 @@ interface Host {
   /** Time of our last state write. */
   lastWrite: number;
   readTimer?: unknown;
-  /** The read-back running now (one at a time per host: two could repaint a lost gradient twice). */
+  /** The read-back running now (one at a time per host). */
   reading?: Promise<void>;
 }
 
@@ -163,11 +144,6 @@ export function segmentOf(light: Pick<Light, 'uniqueId'>): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
-export function versionAtLeast(ver: string | undefined, major: number, minor: number): boolean {
-  const [a = 0, b = 0] = (ver ?? '').split('.').map((x) => parseInt(x, 10) || 0);
-  return a > major || (a === major && b >= minor);
-}
-
 /** White channel or CCT: leds.seglc / leds.lc bits 0x02 (W) and 0x04 (CCT), else leds.rgbw / leds.cct. */
 function whiteOf(info: WledInfo, segIndex: number): boolean {
   const leds = info.leds ?? {};
@@ -193,7 +169,6 @@ export class WledDriver implements Driver {
   private clients = 0;
   private pollTimer?: unknown;
   private closed = false;
-  private fallbackToasted = new Set<string>();
   private o: Required<Omit<WledOptions, 'clock'>>;
 
   constructor(opts: WledOptions = {}) {
@@ -254,7 +229,7 @@ export class WledDriver implements Driver {
       colour: true,
       white: whiteOf(h.info, Math.max(0, h.segIds.indexOf(t.seg))),
       brightness: true,
-      maxStops: this.fiveStops(h) ? 5 : 3,
+      maxStops: WLED_MAX_STOPS,
       effects: h.effects.filter(listedEffect),
       palettes: [...h.palettes],
     };
@@ -269,7 +244,7 @@ export class WledDriver implements Driver {
     delete haCmd.stops;
     const wantsHa = cmd.on !== undefined || haCmd.brightness !== undefined || haCmd.hs !== undefined || haCmd.kelvin !== undefined;
     if (wantsHa) await this.callHa(light, haCmd, ctx);
-    if (stops) await this.setStops(light, cmd.lightId, stops);
+    if (stops) await this.setStops(light, stops, wledTt(cmd));
   }
 
   /** Native WLED effect on a strip: POST /json/state {seg:[{id, fx, sx, ix, pal}]}. */
@@ -292,8 +267,8 @@ export class WledDriver implements Driver {
     if (effect.sx !== undefined) seg.sx = byte(effect.sx);
     if (effect.ix !== undefined) seg.ix = byte(effect.ix);
     if (effect.pal !== undefined) seg.pal = index(effect.pal, h.palettes, 'palette');
-    // A native effect replaces a painted gradient: frz: false in the same post.
-    await this.guard(h, () => this.serial(h, async () => { await this.post(h, this.leave(h, t.seg, seg)); }));
+    // A frozen segment ignores fx: frz: false in the same post.
+    await this.guard(h, () => this.serial(h, async () => { await this.post(h, this.unfreeze(h, t.seg, seg)); }));
   }
 
   /** Load a host's info and lists if needed; resolves when it is known to be up or down. */
@@ -323,7 +298,7 @@ export class WledDriver implements Driver {
   private host(name: string): Host {
     let h = this.hosts.get(name);
     if (!h) {
-      h = { host: name, status: 'unknown', lastProbe: -Infinity, info: {}, effects: [], palettes: [], segIds: [], customPalettes: false, perLed: false, segLens: new Map(), segFx: new Map(), painted: new Map(), frozen: new Set(), queue: Promise.resolve(), fxData: [], lights: new Set(), lastWrite: -Infinity };
+      h = { host: name, status: 'unknown', lastProbe: -Infinity, info: {}, effects: [], palettes: [], segIds: [], frozen: new Set(), queue: Promise.resolve(), fxData: [], lights: new Set(), lastWrite: -Infinity };
       this.hosts.set(name, h);
     }
     return h;
@@ -338,15 +313,12 @@ export class WledDriver implements Driver {
 
   private async load(h: Host): Promise<void> {
     h.lastProbe = this.clock.now();
-    const reconnect = h.status === 'down';
-    let state: { on?: boolean; seg?: WledSeg[] } | undefined;
     try {
-      let info: WledInfo | undefined, effects: unknown[] | undefined, palettes: unknown[] | undefined, fxData: unknown[] | undefined;
-      [info, effects, palettes, state, fxData] = await Promise.all([
+      const [info, effects, palettes, state, fxData] = await Promise.all([
         this.getJson<WledInfo>(h, '/json/info'),
         this.getJson<unknown[]>(h, '/json/eff'),
         this.getJson<unknown[]>(h, '/json/pal'),
-        this.getJson<{ on?: boolean; seg?: WledSeg[] }>(h, '/json/state'),
+        this.getJson<{ seg?: WledSeg[] }>(h, '/json/state'),
         // Optional (WLED ≥ 0.14): effect parameter defaults.
         this.getJson<unknown[]>(h, '/json/fxdata').catch(() => undefined),
       ]);
@@ -354,11 +326,7 @@ export class WledDriver implements Driver {
       h.effects = Array.isArray(effects) ? effects.map(String) : [];
       h.palettes = Array.isArray(palettes) ? palettes.map(String) : [];
       h.segIds = segIdsOf(state);
-      h.segLens = segLensOf(state);
-      h.segFx = segFxOf(state);
       h.frozen = segFrozenOf(state);
-      h.perLed = versionAtLeast(h.info.ver, 0, 10);
-      h.customPalettes = typeof h.info.cpalcount === 'number' || versionAtLeast(h.info.ver, 0, 14);
       h.fxData = Array.isArray(fxData) ? fxData.map((x) => (typeof x === 'string' ? x : '')) : [];
       if (h.status === 'down') log.info(`wled: ${h.host} is reachable again`);
       h.status = 'up';
@@ -369,7 +337,6 @@ export class WledDriver implements Driver {
       h.loading = undefined;
     }
     this.hooks?.refresh();
-    if (state) await this.repaintLost(h, state, reconnect, h.info);
   }
 
   private markDown(h: Host, err: Error): void {
@@ -404,14 +371,14 @@ export class WledDriver implements Driver {
     await ctx.callService('light', service, data, { entity_id: cmd.lightId });
   }
 
-  private async setStops(light: Light | undefined, lightId: string, stops: Hs[]): Promise<void> {
+  private async setStops(light: Light | undefined, stops: Hs[], tt: number | undefined): Promise<void> {
     if (!light?.wledHost) throw new Error('no WLED host for this light');
     const h = this.host(hostOf(light)!);
     // Unreachable: already toasted once and the light shows as a bulb; nothing to send.
     if (!(await this.ready(h))) return;
     const t = this.target(light);
     if (!t) throw new Error('gradients are not supported on this light');
-    await this.guard(h, () => this.writeStops(h, t.seg, lightId, stops));
+    await this.guard(h, () => this.writeStops(h, t.seg, stops, tt));
     this.scheduleReadBack(h);
   }
 
@@ -425,39 +392,11 @@ export class WledDriver implements Driver {
     }
   }
 
-  private async writeStops(h: Host, seg: number, lightId: string, stops: Hs[]): Promise<void> {
-    if (stops.length === 1) {
-      this.fallbackToasted.delete(lightId);
-      await this.serial(h, async () => { await this.post(h, this.leave(h, seg, { id: seg, col: [hsToRgb(stops[0]!)], pal: 0, fx: 0 })); });
-      return;
-    }
-    let use = stops.slice(0, 5);
-    if (use.length > 3 && !this.fiveStops(h)) {
-      if (!this.fallbackToasted.has(lightId)) {
-        this.fallbackToasted.add(lightId);
-        this.hooks?.toast(FALLBACK_TOAST, 'info');
-      }
-      use = use.slice(0, 3);
-    } else if (use.length <= 3) {
-      this.fallbackToasted.delete(lightId);
-    }
-    if (use.length <= 3) {
-      const body = this.gradientSeg(h, seg, use);
-      await this.serial(h, async () => { await this.post(h, this.leave(h, seg, body)); });
-      return;
-    }
-    // 4–5 stops: paint every LED; the painting is the final state. Only "i" posts (tt 0, no fx: a frozen segment
-    // ignores its effect); the first one freezes the segment.
-    const posts = ledPosts(seg, perLedColours(use, this.segLen(h, seg)));
-    await this.serial(h, async () => {
-      h.painted.set(seg, this.clock.now());
-      for (const body of posts) await this.post(h, body);
-    });
-  }
-
-  /** 4–5 stop gradients: per-LED writes on firmware that offered custom palettes before (WLED ≥ 0.14). */
-  private fiveStops(h: Host): boolean {
-    return h.customPalettes && h.perLed;
+  /** 1 stop: solid colour; 2–3 stops (longer lists cut to 3): Color Gradient on the still Palette effect. */
+  private async writeStops(h: Host, seg: number, stops: Hs[], tt: number | undefined): Promise<void> {
+    const use = stops.slice(0, WLED_MAX_STOPS);
+    const body = use.length === 1 ? { id: seg, col: [hsToRgb(use[0]!)], pal: 0, fx: 0 } : this.gradientSeg(h, seg, use);
+    await this.serial(h, async () => { await this.post(h, this.unfreeze(h, seg, body, tt)); });
   }
 
   /** Run a state write after the ones queued before it (one at a time per host, in call order). */
@@ -467,18 +406,12 @@ export class WledDriver implements Driver {
     return run;
   }
 
-  /** A post that leaves painted mode: the segment write with frz: false (always: a segment frozen by an earlier
-   * run or by someone else unfreezes too), and tt: 0 while the segment is known frozen (no effect blend). */
-  private leave(h: Host, seg: number, body: Record<string, unknown>): Record<string, unknown> {
-    const frozen = h.frozen.has(seg) || h.painted.has(seg);
-    h.painted.delete(seg);
-    return frozen ? { tt: 0, seg: [{ ...body, frz: false }] } : { seg: [{ ...body, frz: false }] };
-  }
-
-  /** LEDs of a segment: stop - start from /json/state, else the device's LED count. */
-  private segLen(h: Host, seg: number): number {
-    const n = h.segLens.get(seg) ?? h.info.leds?.count;
-    return typeof n === 'number' && n > 0 ? Math.min(Math.round(n), 4096) : 1;
+  /** A segment write with frz: false (always: a segment frozen by an older Huey's per-LED painting or by someone
+   * else unfreezes in the same post) and the transition: tt: 0 while the segment is known frozen (no effect blend
+   * from the frozen frame), else the command's tt (none: WLED's own default). */
+  private unfreeze(h: Host, seg: number, body: Record<string, unknown>, tt?: number): Record<string, unknown> {
+    const t = h.frozen.has(seg) ? 0 : tt;
+    return t !== undefined ? { tt: t, seg: [{ ...body, frz: false }] } : { seg: [{ ...body, frz: false }] };
   }
 
   private gradientSeg(h: Host, seg: number, stops: Hs[]): Record<string, unknown> {
@@ -493,54 +426,6 @@ export class WledDriver implements Driver {
     if (fx < 0) return {};
     const ix = fxDefaults(h.fxData[fx]).ix ?? GRADIENT_SIZE;
     return { fx, sx: 0, ix, c1: 0, o1: false, o2: false, o3: false };
-  }
-
-  /** Repaint 4–5 stop gradients WLED forgot (it does not save painted LEDs). On a reconnect after an outage: every
-   * segment that is on, not frozen and has 4–5 stops stored. Otherwise: a segment we painted that is no longer
-   * frozen, when the device restarted since (info.uptime); unfrozen without a restart is someone else's change and
-   * is left alone. Segments seen frozen with 4–5 stops stored count as ours. Each segment is painted once with the
-   * stored stops; returns the light ids repainted (their read-back is skipped this round). */
-  private async repaintLost(h: Host, state: { on?: boolean; seg?: WledSeg[] }, reconnect: boolean, info?: WledInfo): Promise<Set<string>> {
-    const done = new Set<string>();
-    if (!this.fiveStops(h) || this.closed) return done;
-    const now = this.clock.now();
-    const todo = new Map<number, { lightId: string; stops: Hs[] }>();
-    let uptime = info?.uptime;
-    for (const id of h.lights) {
-      const light = this.lightOf(id);
-      const t = light && this.target(light);
-      const seg = t && state.seg?.find((s, i) => (typeof s.id === 'number' ? s.id : i) === t.seg);
-      if (!t || !seg) continue;
-      const stops = this.hooks?.stopsOf(id);
-      const five = stops !== undefined && stops.length >= 4;
-      if (seg.frz === true) {
-        if (five && !h.painted.has(t.seg)) h.painted.set(t.seg, now);
-        continue;
-      }
-      const ours = h.painted.get(t.seg);
-      let lost = reconnect;
-      if (!lost && ours !== undefined) {
-        if (uptime === undefined) {
-          try {
-            uptime = (await this.getJson<WledInfo>(h, '/json/info')).uptime;
-          } catch {
-            continue;
-          }
-        }
-        // A few seconds of slack between our clock and the device's uptime.
-        lost = typeof uptime === 'number' && uptime * 1000 + 2000 < now - ours;
-      }
-      if (ours !== undefined) h.painted.delete(t.seg);
-      if (!lost || !five || state.on === false || seg.on === false) continue;
-      done.add(id);
-      if (!todo.has(t.seg)) todo.set(t.seg, { lightId: id, stops });
-    }
-    for (const [seg, { lightId, stops }] of todo) {
-      log.info(`wled: ${h.host} forgot the gradient on segment ${seg}; painting it again`);
-      await this.guard(h, () => this.writeStops(h, seg, lightId, stops)).catch((err: Error) => log.warn(`wled: repaint on ${h.host} failed: ${err.message}`));
-    }
-    if (todo.size) this.scheduleReadBack(h);
-    return done;
   }
 
   private scheduleReadBack(h: Host): void {
@@ -561,7 +446,7 @@ export class WledDriver implements Driver {
     }, this.o.pollMs);
   }
 
-  /** Read /json/state, repaint lost gradients and publish the stops of this host's strips that differ from the
+  /** Read /json/state and publish the stops of this host's strips that differ from the
    * stored ones. */
   private readBack(h: Host): Promise<void> {
     if (!h.reading) h.reading = this.readBackOnce(h).finally(() => (h.reading = undefined));
@@ -570,30 +455,26 @@ export class WledDriver implements Driver {
 
   private async readBackOnce(h: Host): Promise<void> {
     if (h.status !== 'up') return;
-    let state: { on?: boolean; seg?: WledSeg[] };
+    let state: { seg?: WledSeg[] };
     try {
-      state = await this.getJson<{ on?: boolean; seg?: WledSeg[] }>(h, '/json/state');
+      state = await this.getJson<{ seg?: WledSeg[] }>(h, '/json/state');
     } catch (err) {
       if (err instanceof Unreachable) this.markDown(h, err);
       else log.debug(`wled: read-back from ${h.host} failed: ${(err as Error).message}`);
       return;
     }
     const segIds = segIdsOf(state);
-    h.segLens = segLensOf(state);
-    h.segFx = segFxOf(state);
     h.frozen = segFrozenOf(state);
     if (segIds.join() !== h.segIds.join()) {
       h.segIds = segIds;
       this.hooks?.refresh();
     }
-    const repainted = await this.repaintLost(h, state, false);
     for (const id of h.lights) {
       const light = this.lightOf(id);
       if (!light) {
         h.lights.delete(id);
         continue;
       }
-      if (repainted.has(id)) continue;
       const t = this.target(light);
       const seg = t && state.seg?.find((s) => (s.id ?? 0) === t.seg);
       if (!seg) continue;
@@ -605,9 +486,10 @@ export class WledDriver implements Driver {
     }
   }
 
-  /** Stops a segment shows: frozen (painted) → the stops stored for the light, else (painted by someone else) its
+  /** Stops a segment shows: frozen → the stops stored for the light, else (frozen by someone else) its
    * first colour as one stop (nothing when that is black); Solid → its colour; Color Gradient → 2–3 colours;
-   * anything else (native effects, other palettes, an older Huey's custom palette) → unknown (stored stops stay). */
+   * anything else (native effects, other palettes, an older Huey's custom palette) → unknown (stored stops stay).
+   * Stored stops come cut to 3 (store load). */
   private stopsOf(h: Host, seg: WledSeg, lightId: string): Hs[] | undefined {
     const col = (seg.col ?? []).map(toRgb);
     if (seg.frz === true) {
@@ -647,9 +529,8 @@ export class WledDriver implements Driver {
     if (Array.isArray(body.seg)) {
       (body.seg as WledSeg[]).forEach((s, i) => {
         const id = typeof s.id === 'number' ? s.id : i;
-        if (typeof s.fx === 'number') h.segFx.set(id, s.fx);
         if (s.frz === false) h.frozen.delete(id);
-        else if (s.frz === true || Array.isArray((s as { i?: unknown }).i)) h.frozen.add(id);
+        else if (s.frz === true) h.frozen.add(id);
       });
     }
     if (!body.v) {
@@ -674,17 +555,15 @@ export function fxDefaults(entry: string | undefined): Record<string, number> {
   return out;
 }
 
-function segIdsOf(state: { seg?: WledSeg[] } | undefined): number[] {
-  return Array.isArray(state?.seg) ? state.seg.map((s, i) => (typeof s.id === 'number' ? s.id : i)) : [];
+/** WLED one-call transition (tt, units of 100 ms) for a command: round(seconds × 10) when it asked for a transition;
+ * undefined (no tt: WLED's own default) without one or when the rate limiter filled it in (direct drags). */
+export function wledTt(cmd: Pick<DriverCommand, 'transition' | 'autoTransition'>): number | undefined {
+  if (cmd.transition === undefined || cmd.autoTransition) return undefined;
+  return Math.min(65535, Math.max(0, Math.round(cmd.transition * 10)));
 }
 
-/** Effect (fx) per segment id. */
-function segFxOf(state: { seg?: WledSeg[] } | undefined): Map<number, number> {
-  const out = new Map<number, number>();
-  (Array.isArray(state?.seg) ? state.seg : []).forEach((s, i) => {
-    if (typeof s.fx === 'number') out.set(typeof s.id === 'number' ? s.id : i, s.fx);
-  });
-  return out;
+function segIdsOf(state: { seg?: WledSeg[] } | undefined): number[] {
+  return Array.isArray(state?.seg) ? state.seg.map((s, i) => (typeof s.id === 'number' ? s.id : i)) : [];
 }
 
 /** Segment ids frozen (frz true). */
@@ -693,66 +572,6 @@ function segFrozenOf(state: { seg?: WledSeg[] } | undefined): Set<number> {
   (Array.isArray(state?.seg) ? state.seg : []).forEach((s, i) => {
     if (s.frz === true) out.add(typeof s.id === 'number' ? s.id : i);
   });
-  return out;
-}
-
-/** LEDs per segment id: stop - start, else len (segments without either are left out). */
-function segLensOf(state: { seg?: WledSeg[] } | undefined): Map<number, number> {
-  const out = new Map<number, number>();
-  (Array.isArray(state?.seg) ? state.seg : []).forEach((s, i) => {
-    const n = typeof s.start === 'number' && typeof s.stop === 'number' ? s.stop - s.start : s.len;
-    if (typeof n === 'number' && n > 0) out.set(typeof s.id === 'number' ? s.id : i, n);
-  });
-  return out;
-}
-
-/** Colours of `count` LEDs for a 4–5 stop gradient: stops evenly spaced over positions 0..255, LEDs evenly spread
- * over 0..255, linear RGB in between (first stop on the first LED, last stop on the last). */
-export function perLedColours(stops: Hs[], count: number): Rgb[] {
-  const rgb = stops.map(hsToRgb);
-  const n = rgb.length;
-  const pos = rgb.map((_, i) => (n > 1 ? Math.round((i * 255) / (n - 1)) : 0));
-  const out: Rgb[] = [];
-  for (let j = 0; j < count; j++) {
-    const x = count > 1 ? (j * 255) / (count - 1) : 0;
-    let k = 0;
-    while (k < n - 2 && x > pos[k + 1]!) k++;
-    const a = rgb[k]!;
-    const b = rgb[Math.min(k + 1, n - 1)]!;
-    const span = (pos[k + 1] ?? pos[k]!) - pos[k]!;
-    const f = span > 0 ? Math.min(1, Math.max(0, (x - pos[k]!) / span)) : 0;
-    out.push([0, 1, 2].map((c) => Math.round(a[c]! + (b[c]! - a[c]!) * f)) as Rgb);
-  }
-  return out;
-}
-
-const hex = (c: Rgb) => c.map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
-
-/** Per-LED state posts for a segment: {tt: 0, seg:[{id, i}]} (no fx), at most LEDS_PER_POST LEDs each. "i" holds hex
- * colours for consecutive LEDs; a run of 3+ equal colours is a range [start, stop, "RRGGBB"]; later posts start
- * with their first LED index. */
-export function ledPosts(seg: number, colours: Rgb[]): Record<string, unknown>[] {
-  const out: Record<string, unknown>[] = [];
-  for (let from = 0; from < colours.length; from += LEDS_PER_POST) {
-    const to = Math.min(colours.length, from + LEDS_PER_POST);
-    const i: (string | number)[] = [];
-    // WLED paints a bare colour at the LED after the previous one (0 first): a later post names its first LED.
-    let named = from === 0;
-    for (let j = from; j < to; ) {
-      const c = hex(colours[j]!);
-      let e = j + 1;
-      while (e < to && hex(colours[e]!) === c) e++;
-      if (e - j >= 3) i.push(j, e, c);
-      else {
-        if (!named) i.push(j);
-        for (let k = j; k < e; k++) i.push(c);
-      }
-      named = true;
-      j = e;
-    }
-    // No fx (a frozen segment ignores its effect; an fx change would start an effect blend); tt 0: no crossfade.
-    out.push({ tt: 0, seg: [{ id: seg, i }] });
-  }
   return out;
 }
 

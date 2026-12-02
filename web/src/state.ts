@@ -69,7 +69,7 @@ export const rgbL = (l: Light) => (canDim(l) ? rgbOf(cur(l)) : rgbOf({ k: 2600 }
 const localStops: Record<string, C[]> = {}; // what we last sent, for servers that don't report stops
 const spare: Record<string, C[]> = {};
 const spacingM: Record<string, { dh: number; ds: number }[]> = {};
-export const maxStops = (l: Light) => clamp(l.caps.maxStops ?? 5, 1, 5);
+export const maxStops = (l: Light) => clamp(l.caps.maxStops ?? 3, 1, 3);
 export function srvStops(l: Light): C[] {
   if (l.stops?.length) return l.stops.map(([h, s]) => ({ h, s: Math.round(s * 100) }));
   if (localStops[l.id]) return localStops[l.id]!;

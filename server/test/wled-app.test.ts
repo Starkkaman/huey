@@ -53,7 +53,7 @@ describe('WLED strips end to end', () => {
   it('shows the WLED light as a strip with effects and palettes', () => {
     const snap = msgs.find((m) => m.type === 'snapshot') as unknown as Snapshot;
     const strip = snap.lights.find((l) => l.id === STRIP)!;
-    expect(strip).toMatchObject({ driver: 'wled', kind: 'strip', caps: { colour: true, brightness: true, maxStops: 5 } });
+    expect(strip).toMatchObject({ driver: 'wled', kind: 'strip', caps: { colour: true, brightness: true, maxStops: 3 } });
     expect(strip.caps.effects).toContain('Rainbow');
     expect(strip.caps.palettes).toContain('* Color Gradient');
   });
@@ -64,6 +64,45 @@ describe('WLED strips end to end', () => {
     expect(msgs.find((m) => m.type === 'result' && m.id === 1)).toMatchObject({ ok: true });
     await until(() => fake.wled.state.seg[0]?.pal === 4);
     expect(fake.wled.state.seg[0]?.col).toEqual([[255, 0, 0], [0, 255, 0], [0, 0, 255]]);
+    // A direct change asks for no transition: no tt (WLED's own default), as before 0.1.6.
+    expect(fake.wled.tts.at(-1)).toBeUndefined();
+  });
+
+  it('drift fades a 3-stop strip with tt = transition × 10; bulbs keep their HA transition; drags send no tt', async () => {
+    const BULB = 'light.kitchen_pendant_left';
+    let id = 100;
+    const req = async (msg: Record<string, unknown>) => {
+      const n = ++id;
+      ws.send(JSON.stringify({ ...msg, id: n }));
+      return until(() => msgs.find((m) => m.type === 'result' && m.id === n));
+    };
+    expect(await req({ type: 'stops', lightId: STRIP, stops: [[0, 1], [120, 1], [240, 1]] })).toMatchObject({ ok: true });
+    await until(() => fake.wled.state.seg[0]?.pal === 4);
+    const posts = fake.wled.posts.length;
+    const calls = fake.calls.length;
+    const run = (await req({ type: 'effectStart', effect: 'drift', lightIds: [STRIP, BULB], params: { lapMin: 1, spread: 'together' } })) as { runId?: string };
+    expect(run).toMatchObject({ ok: true });
+    // Gap 2 s (the drift floor), transition 0.85 × 2 s = 1.7 s → tt 17 on Color Gradient col posts.
+    await until(() => fake.wled.posts.slice(posts).length >= 2, 6000);
+    const driftPosts = fake.wled.posts.slice(posts) as { tt?: number; seg: { col?: number[][]; pal?: number; frz?: boolean; i?: unknown }[] }[];
+    for (const b of driftPosts) {
+      expect(b.tt).toBe(17);
+      expect(b.seg[0]).toMatchObject({ pal: 4, frz: false });
+      expect(b.seg[0]?.col).toHaveLength(3);
+      expect(b.seg[0]?.i).toBeUndefined();
+    }
+    // The bulb: HA light.turn_on with the same transition, as before.
+    await until(() => fake.calls.slice(calls).some((c) => JSON.stringify(c.target).includes(BULB)));
+    const bulbCall = fake.calls.slice(calls).find((c) => JSON.stringify(c.target).includes(BULB))!;
+    expect(bulbCall).toMatchObject({ domain: 'light', service: 'turn_on', service_data: { transition: 1.7 } });
+    expect(fake.calls.slice(calls).some((c) => JSON.stringify(c.target).includes(STRIP))).toBe(false);
+    expect(await req({ type: 'effectStop', runId: run.runId })).toMatchObject({ ok: true });
+    // A drag frame (setMany, no transition) goes straight to the strip: no tt.
+    const before = fake.wled.posts.length;
+    expect(await req({ type: 'setMany', items: [{ lightId: STRIP, stops: [[30, 1], [90, 1], [150, 1]] }] })).toMatchObject({ ok: true });
+    await until(() => fake.wled.posts.length > before);
+    expect(fake.wled.tts.slice(before)).toEqual([undefined]);
+    expect(fake.wled.blackFrames).toEqual([]);
   });
 
   it('publishes stops read back from the strip as light patches', async () => {

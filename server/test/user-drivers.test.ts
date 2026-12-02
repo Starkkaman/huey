@@ -84,7 +84,7 @@ describe('YAML driver: parsing and validation', () => {
     ['unknown key with hint', 'id: a\nmatch: { name: x }\ncapabilities: {}\nactions: { turn_on: { service: light.turn_on } }', /capabilities: unknown key \(did you mean "caps"\?\)/],
     ['set_color typo', 'id: a\nmatch: { name: x }\nactions: { set_color: { service: light.turn_on } }', /actions\.set_color: unknown key \(did you mean "set_colour"\?\)/],
     ['bad kind', 'id: a\nkind: lamp\nmatch: { name: x }\nactions: { turn_on: { service: light.turn_on } }', /kind: must be bulb, strip or onoff/],
-    ['max_stops range', 'id: a\nmatch: { name: x }\ncaps: { max_stops: 9 }\nactions: { set_gradient: { service: light.turn_on } }', /caps\.max_stops: must be a whole number 1\.\.5/],
+    ['max_stops range', 'id: a\nmatch: { name: x }\ncaps: { max_stops: 9 }\nactions: { set_gradient: { service: light.turn_on } }', /caps\.max_stops: must be a whole number 1\.\.3/],
     ['strip needs gradient', 'id: a\nkind: strip\nmatch: { name: x }\nactions: { turn_on: { service: light.turn_on } }', /actions\.set_gradient: required for a strip/],
     ['effects need action', 'id: a\nmatch: { name: x }\ncaps: { effects: [A] }\nactions: { turn_on: { service: light.turn_on } }', /actions\.effect: required/],
     ['bad service', 'id: a\nmatch: { name: x }\nactions: { turn_on: { service: turn_on } }', /actions\.turn_on\.service: must look like domain\.service/],
@@ -193,7 +193,7 @@ describe('YAML driver: actions → service calls', () => {
 
   it('declares caps and kind', () => {
     const { ctx } = context();
-    expect(yamlDriver(spec).caps(byId.get(PIXELS)!, ctx)).toEqual({ colour: true, white: false, brightness: true, maxStops: 5, effects: ['Rainbow', 'Twinkle'] });
+    expect(yamlDriver(spec).caps(byId.get(PIXELS)!, ctx)).toEqual({ colour: true, white: false, brightness: true, maxStops: 3, effects: ['Rainbow', 'Twinkle'] });
     // Without caps: the light's HA capabilities.
     expect(yamlDriver(parseYamlDriver(MQTT_SPEC)).caps(byId.get(PIXELS)!, ctx)).toEqual({ colour: true, white: false, brightness: true });
   });
@@ -291,7 +291,7 @@ describe('user driver loading', () => {
     expect(status).toEqual([{ id: 'js-pixels', file: 'js.mjs', ok: true, lights: [PIXELS] }]);
     const d = reg.get('js-pixels')!;
     expect(d.minIntervalMs).toBe(120);
-    expect(d.caps(byId.get(PIXELS)!, ctx)).toEqual({ colour: true, white: false, brightness: true, maxStops: 5, effects: ['A'] });
+    expect(d.caps(byId.get(PIXELS)!, ctx)).toEqual({ colour: true, white: false, brightness: true, maxStops: 3, effects: ['A'] });
     const { ctx: c2, calls } = context(reg);
     await d.apply({ lightId: PIXELS, hs: [10, 1] }, c2);
     expect(calls).toEqual([{ domain: 'light', service: 'turn_on', data: { rgb: [10, 1] }, target: { entity_id: PIXELS } }]);

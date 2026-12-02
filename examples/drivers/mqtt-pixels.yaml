@@ -6,7 +6,7 @@ name: MQTT pixel controller
 match:
   entities: [light.shelf_pixels]      # the HA light that shows the controller's state
 kind: strip
-caps: { colour: true, white: false, brightness: true, max_stops: 4, effects: [Rainbow, Chase] }
+caps: { colour: true, white: false, brightness: true, max_stops: 3, effects: [Rainbow, Chase] }
 min_interval_ms: 100
 actions:
   set_colour:

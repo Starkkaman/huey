@@ -26,7 +26,7 @@ function bulb(id: string, room: string, extra: Partial<Light> = {}): Light {
 function strip(id: string, room: string, effects = ALL_FX): Light {
   return {
     ...bulb(id, room), driver: 'wled', kind: 'strip', icon: 'strip', stops: [[0, 1], [120, 1], [240, 1]],
-    caps: { colour: true, white: false, brightness: true, maxStops: 5, effects, palettes: ['Default', 'Lava'] },
+    caps: { colour: true, white: false, brightness: true, maxStops: 3, effects, palettes: ['Default', 'Lava'] },
   };
 }
 

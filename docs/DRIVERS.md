@@ -60,7 +60,7 @@ match:                             # required, any of (a light matches if ANY ru
   integration: esphome             #   entity registry platform (integration domain)
   name: "*pixel*"                  #   glob on the light's name as Huey shows it
 kind: strip                        # optional: bulb | strip | onoff
-caps: { colour: true, white: false, brightness: true, max_stops: 5, effects: [Rainbow, Twinkle] }
+caps: { colour: true, white: false, brightness: true, max_stops: 3, effects: [Rainbow, Twinkle] }
 min_interval_ms: 150               # optional, 50..10000, default 400
 actions:
   set_colour:   { service: light.turn_on, data: { entity_id: "{{ entity_id }}", hs_color: ["{{ h }}", "{{ s100 }}"], brightness_pct: "{{ b100 }}", transition: "{{ transition }}" } }
@@ -82,7 +82,7 @@ character) and ignore case. `integration` compares with the entity registry `pla
 ### kind and caps
 
 - `kind: strip` makes the light a strip with gradient stops; it needs a `set_gradient` action. `caps.max_stops`
-  (1..5) sets how many stops the wheel offers (default 5). Giving `max_stops` without `kind` also means strip.
+  (1..3) sets how many stops the wheel offers (default 3; 4–5 from older files count as 3). Giving `max_stops` without `kind` also means strip.
 - `kind: onoff` turns off colour, white and brightness on the wheel.
 - `kind: bulb` (the default) is a normal light.
 - `caps.colour`, `caps.white`, `caps.brightness`: true/false. Anything you leave out comes from what Home
@@ -250,7 +250,7 @@ export default {
   (`bulb`/`group`/`onoff`), `available`, `on`, `brightness` (0..255 or null), `hs` (`[0..360, 0..100]` or
   null), `kelvin`, `colorMode`, `capabilities` (`color`, `colorTemp`, `brightness`, `minKelvin`, `maxKelvin`),
   `supportedFeatures`, `members` (groups).
-- `caps()` returns `{ colour, white, brightness, maxStops?, effects?, palettes? }`; `maxStops` (1..5) makes the
+- `caps()` returns `{ colour, white, brightness, maxStops?, effects?, palettes? }`; `maxStops` (1..3; larger values count as 3) makes the
   light a strip. Without `caps`, Home Assistant's capabilities are used.
 - `cmd` (a copy): `lightId`, and any of `on` (false = turn off), `hs` (`[hue 0..360, saturation 0..1]`),
   `kelvin`, `brightness` (0..1), `stops` (`[[h, s], …]`), `transition` (seconds), `effect`, `speed`,
