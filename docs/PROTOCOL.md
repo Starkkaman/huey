@@ -73,13 +73,18 @@ app may `import type` them).
   gives one error `toast` "<name>: WLED is not reachable" per outage. Stops: 1 = solid colour; 2–3 = the
   "* Color Gradient" palette (2 stops get their midpoint as the middle colour); 4–5 = a custom palette, uploaded
   once the stops settle (0.4 s without a newer write) and at most every 1.5 s. Until then every write is previewed
-  live with WLED's per-LED API (WLED ≥ 0.10, from `info.ver`): `{"seg":[{"id":S,"fx":0,"i":[…]}]}`, one hex
+  live with WLED's per-LED API (WLED ≥ 0.10, from `info.ver`): `{"tt":0,"seg":[{"id":S,"i":[…]}]}`, one hex
   colour "RRGGBB" per LED of the segment (stop − start from the state, else `info.leds.count`), runs of 3+ equal
   LEDs as `start, stop, "RRGGBB"`, at most 256 LEDs per post (longer segments: several posts, each naming its
   first LED). The colours interpolate the stops as WLED renders the palette (stops evenly over 0..255, LEDs
   evenly over 0..255, linear RGB), so the preview matches the final look. "i" freezes the segment: the palette
   select sends `frz: false` with `pal` and the still Palette effect (as does a later 1–3 stop or native effect
-  write to a segment Huey froze). Previews, uploads and selects to one host are queued in order, so no preview
+  write to a segment Huey froze). No flash to black (WLED blends an `fx` change, crossfades over the transition
+  time and fills a segment black when "i" first freezes it): previews never send `fx` (a segment not on the
+  Palette effect gets `{"tt":0,"seg":[{"id":S,"fx":…,` still params`}]}` in a post before the first "i" post), the
+  "i" colours come in the same post as the freeze (several posts: LED 0 first, the rest at once), and the select is
+  one post `{"tt":0,"seg":[{"id":S,"col":…,"pal":…,` still params, `"frz":false}],"v":true}` with `fx` only when
+  the segment isn't on the Palette effect. `tt` 0 is on every preview and on the select. Previews, uploads and selects to one host are queued in order, so no preview
   lands after the select that follows it. Firmware without "i" previews the first 3 stops in Color Gradient
   between uploads (at most every 1.5 s, the first at once). While a segment is frozen on a preview (or an upload
   is due) the read-back reports the previewed stops, not the frozen solid colour. 4–5 stops on firmware without

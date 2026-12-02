@@ -3,7 +3,8 @@
 // files. Options: firmware version, segment count and length, palette list, white support, custom palette ids
 // (`paletteIds`: "legacy" 255 - N as on 0.14/0.15, or "wled16" 200 + N with unknown palette ids answered as 0);
 // `down` makes every request fail like an unreachable host. Per-LED writes ("i": [r,g,b] lists, hex strings,
-// index ranges) freeze the segment (`frz`) and are kept in `painted`; `render` gives what a segment shows.
+// index ranges) freeze the segment (`frz`, the first freeze fills it black) and are kept in `painted`; `render`
+// gives what a segment shows. `tts` records each post's "tt"; `blackFrames` lists posts that would flash black.
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -74,6 +75,12 @@ export interface FakeWled {
   state: WledState;
   /** Every POST body received on /json/state, newest last. */
   posts: unknown[];
+  /** The one-call transition time ("tt") of each /json/state POST, undefined when the post has none. */
+  tts: (number | undefined)[];
+  /** Frames that would show black on a real WLED: `unpainted` = a frozen segment still has LEDs from the black
+   * fill of its first freeze after a post; `blend` = a post changed fx of a frozen segment without tt: 0 (WLED's effect blend). `post`
+   * is the index in `posts`. */
+  blackFrames: { post: number; seg: number; reason: 'unpainted' | 'blend' }[];
   /** Every file received on /upload, newest last. */
   uploads: FakeWledUpload[];
   /** Uploaded files by name (without the leading slash). */
@@ -151,7 +158,13 @@ export function spreadStops(stops: number[][], count: number): number[][] {
   return out;
 }
 
-function applyPatch(state: WledState, body: Record<string, unknown>, validPal: (pal: number) => boolean = () => true, painted = new Map<number, number[][]>()): void {
+/** Black-frame bookkeeping of applyPatch: LEDs not painted since the first freeze, and where to report. */
+interface BlackTrack {
+  unpainted: Map<number, Set<number>>;
+  report: (seg: number, reason: 'unpainted' | 'blend') => void;
+}
+
+function applyPatch(state: WledState, body: Record<string, unknown>, validPal: (pal: number) => boolean = () => true, painted = new Map<number, number[][]>(), black?: BlackTrack): void {
   if (typeof body.on === 'boolean') state.on = body.on;
   else if (body.on === 't') state.on = !state.on;
   if (typeof body.bri === 'number') state.bri = Math.max(0, Math.min(255, body.bri));
@@ -161,6 +174,7 @@ function applyPatch(state: WledState, body: Record<string, unknown>, validPal: (
       const id = typeof patch.id === 'number' ? patch.id : i;
       const seg = state.seg.find((s) => s.id === id);
       if (!seg) return;
+      if (seg.frz && typeof patch.fx === 'number' && patch.fx !== seg.fx && body.tt !== 0) black?.report(id, 'blend');
       for (const key of ['on', 'bri', 'col', 'fx', 'sx', 'ix', 'pal', 'c1', 'c2', 'c3', 'o1', 'o2', 'o3'] as const) {
         if (patch[key] !== undefined) (seg as unknown as Record<string, unknown>)[key] = patch[key];
       }
@@ -168,10 +182,20 @@ function applyPatch(state: WledState, body: Record<string, unknown>, validPal: (
       if (typeof patch.frz === 'boolean') seg.frz = patch.frz;
       if (Array.isArray(patch.i)) {
         // As WLED: the first per-LED write freezes the segment and clears it to black.
-        if (!seg.frz || !painted.has(id)) painted.set(id, Array.from({ length: seg.stop - seg.start }, () => [0, 0, 0]));
+        const len = seg.stop - seg.start;
+        if (!seg.frz || !painted.has(id)) {
+          painted.set(id, Array.from({ length: len }, () => [0, 0, 0]));
+          black?.unpainted.set(id, new Set(Array.from({ length: len }, (_, j) => j)));
+        }
         seg.frz = true;
         paintLeds(painted.get(id)!, patch.i as unknown[]);
+        const marks: number[][] = Array.from({ length: len }, () => [-1]);
+        paintLeds(marks, patch.i as unknown[]);
+        const left = black?.unpainted.get(id);
+        marks.forEach((m, j) => { if (m[0] !== -1) left?.delete(j); });
       }
+      if (patch.frz === false) black?.unpainted.delete(id);
+      if (seg.frz && black?.unpainted.get(id)?.size) black.report(id, 'unpainted');
     });
   }
 }
@@ -207,11 +231,14 @@ export async function startFakeWled(opts: FakeWledOptions = {}): Promise<FakeWle
   const ver = opts.ver ?? '0.15.0';
   const palettes = opts.palettes ?? WLED_PALETTES;
   const style = opts.paletteIds ?? (versionAtLeast(ver, 16, 0) ? 'wled16' : 'legacy');
+  const unpainted = new Map<number, Set<number>>();
   const fake: FakeWled = {
     port: 0,
     host: '',
     state: initialState(opts.segments, opts.gradient, palettes, opts.leds),
     posts: [],
+    tts: [],
+    blackFrames: [],
     uploads: [],
     files: new Map(),
     requests: [],
@@ -305,7 +332,9 @@ export async function startFakeWled(opts: FakeWledOptions = {}): Promise<FakeWle
         .then((raw) => {
           const body = JSON.parse(raw.toString('utf8') || '{}') as Record<string, unknown>;
           fake.posts.push(body);
-          applyPatch(fake.state, body, validPal, fake.painted);
+          fake.tts.push(typeof body.tt === 'number' ? body.tt : undefined);
+          const post = fake.posts.length - 1;
+          applyPatch(fake.state, body, validPal, fake.painted, { unpainted, report: (seg, reason) => fake.blackFrames.push({ post, seg, reason }) });
           fake.onChange?.(fake.state);
           send(200, body.v ? fake.state : { success: true });
         })

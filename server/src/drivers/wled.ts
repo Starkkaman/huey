@@ -5,7 +5,9 @@
 //   4–5 stops = custom palette file palette0.json (WLED ≥ 0.14) uploaded to /upload once the stops have settled
 //   (settleMs without a newer write) and at most once per uploadMs. In between, live previews paint the segment's
 //   LEDs directly ("i", per-LED API, WLED ≥ 0.10; the segment freezes) with the same interpolation as the palette;
-//   the final select unfreezes it (frz: false). Without "i" the preview is the first 3 stops in Color Gradient.
+//   the final select unfreezes it (frz: false). No flash to black: previews never send fx (a segment not on the
+//   Palette effect gets it in a post before the first "i"), every preview and the select carry tt: 0, and the
+//   select sends fx only when it changes. Without "i" the preview is the first 3 stops in Color Gradient.
 //   Older firmware falls back to 3 stops with a toast. All state writes to a host go through one queue, so a
 //   preview never lands after the select that follows it.
 //   The custom palette's id comes from /json/palx (WLED 16 lists it from 200 up; 0.14/0.15 use 255 - N, also the
@@ -114,6 +116,8 @@ interface Host {
   perLed: boolean;
   /** LEDs per segment id (stop - start from /json/state). */
   segLens: Map<number, number>;
+  /** Effect (fx) per segment id: from /json/state, then from our own writes. */
+  segFx: Map<number, number>;
   /** Segments we painted with "i" (frozen) and the stops painted, until a write unfreezes them. */
   painted: Map<number, Hs[]>;
   /** Tail of the state write queue (previews, selects, uploads run one after another, in order). */
@@ -359,7 +363,7 @@ export class WledDriver implements Driver {
   private host(name: string): Host {
     let h = this.hosts.get(name);
     if (!h) {
-      h = { host: name, status: 'unknown', lastProbe: -Infinity, info: {}, effects: [], palettes: [], segIds: [], customPalettes: false, perLed: false, segLens: new Map(), painted: new Map(), queue: Promise.resolve(), fxData: [], lights: new Set(), lastUpload: -Infinity, lastWrite: -Infinity };
+      h = { host: name, status: 'unknown', lastProbe: -Infinity, info: {}, effects: [], palettes: [], segIds: [], customPalettes: false, perLed: false, segLens: new Map(), segFx: new Map(), painted: new Map(), queue: Promise.resolve(), fxData: [], lights: new Set(), lastUpload: -Infinity, lastWrite: -Infinity };
       this.hosts.set(name, h);
     }
     return h;
@@ -388,6 +392,7 @@ export class WledDriver implements Driver {
       h.palettes = Array.isArray(palettes) ? palettes.map(String) : [];
       h.segIds = segIdsOf(state);
       h.segLens = segLensOf(state);
+      h.segFx = segFxOf(state);
       h.perLed = versionAtLeast(h.info.ver, 0, 10);
       h.customPalettes = typeof h.info.cpalcount === 'number' || versionAtLeast(h.info.ver, 0, 14);
       h.fxData = Array.isArray(fxData) ? fxData.map((x) => (typeof x === 'string' ? x : '')) : [];
@@ -487,6 +492,10 @@ export class WledDriver implements Driver {
       this.scheduleUpload(h);
       const posts = ledPosts(seg, perLedColours(stopsNow, this.segLen(h, seg)));
       await this.serial(h, async () => {
+        // The preview never changes fx (an fx change starts WLED's effect blend, which can pass through black):
+        // a segment not on the Palette effect yet gets it (still, tt 0) first, the "i" posts leave fx alone.
+        const { fx, ...still } = this.gradientFx(h);
+        if (fx !== undefined && h.segFx.get(seg) !== fx) await this.post(h, { tt: 0, seg: [{ id: seg, fx, ...still }] });
         h.painted.set(seg, stopsNow);
         for (const body of posts) await this.post(h, body);
       });
@@ -605,8 +614,11 @@ export class WledDriver implements Driver {
       h.palette = p.stops;
       // The id can change with the upload (WLED 16 lists a first custom palette only once it exists).
       const pal = (h.customId = await this.findCustomId(h));
-      // frz: false ends a per-LED preview (WLED freezes a segment painted with "i").
-      const state = await this.post(h, { seg: [{ id: p.seg, col: gradientColours(p.stops), pal, ...this.gradientFx(h), frz: false }], v: true });
+      // One post: frz: false ends a per-LED preview (WLED freezes a segment painted with "i"), tt 0 (no crossfade
+      // from the frozen frame), fx only when the segment isn't on the Palette effect yet (no effect blend).
+      const { fx, ...still } = this.gradientFx(h);
+      const fxPart = fx !== undefined && h.segFx.get(p.seg) !== fx ? { fx } : {};
+      const state = await this.post(h, { tt: 0, seg: [{ id: p.seg, col: gradientColours(p.stops), pal, ...fxPart, ...still, frz: false }], v: true });
       h.painted.delete(p.seg);
       const got = state?.seg?.find((s) => (s.id ?? 0) === p.seg)?.pal;
       if (typeof got === 'number' && got !== pal) {
@@ -655,6 +667,7 @@ export class WledDriver implements Driver {
     }
     const segIds = segIdsOf(state);
     h.segLens = segLensOf(state);
+    h.segFx = segFxOf(state);
     if (segIds.join() !== h.segIds.join()) {
       h.segIds = segIds;
       this.hooks?.refresh();
@@ -719,6 +732,11 @@ export class WledDriver implements Driver {
   private async post(h: Host, body: Record<string, unknown>): Promise<{ seg?: WledSeg[] } | undefined> {
     h.lastWrite = this.clock.now();
     const res = await this.request(h, '/json/state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (Array.isArray(body.seg)) {
+      (body.seg as WledSeg[]).forEach((s, i) => {
+        if (typeof s.fx === 'number') h.segFx.set(typeof s.id === 'number' ? s.id : i, s.fx);
+      });
+    }
     if (!body.v) {
       await res.arrayBuffer();
       return undefined;
@@ -749,6 +767,15 @@ function palxStops(v: unknown): Hs[] | undefined {
 
 function segIdsOf(state: { seg?: WledSeg[] } | undefined): number[] {
   return Array.isArray(state?.seg) ? state.seg.map((s, i) => (typeof s.id === 'number' ? s.id : i)) : [];
+}
+
+/** Effect (fx) per segment id. */
+function segFxOf(state: { seg?: WledSeg[] } | undefined): Map<number, number> {
+  const out = new Map<number, number>();
+  (Array.isArray(state?.seg) ? state.seg : []).forEach((s, i) => {
+    if (typeof s.fx === 'number') out.set(typeof s.id === 'number' ? s.id : i, s.fx);
+  });
+  return out;
 }
 
 /** LEDs per segment id: stop - start, else len (segments without either are left out). */
@@ -783,7 +810,7 @@ export function perLedColours(stops: Hs[], count: number): Rgb[] {
 
 const hex = (c: Rgb) => c.map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
 
-/** Per-LED state posts for a segment: {seg:[{id, fx: 0, i}]}, at most LEDS_PER_POST LEDs each. "i" holds hex
+/** Per-LED state posts for a segment: {tt: 0, seg:[{id, i}]} (no fx), at most LEDS_PER_POST LEDs each. "i" holds hex
  * colours for consecutive LEDs; a run of 3+ equal colours is a range [start, stop, "RRGGBB"]; later posts start
  * with their first LED index. */
 export function ledPosts(seg: number, colours: Rgb[]): Record<string, unknown>[] {
@@ -805,7 +832,8 @@ export function ledPosts(seg: number, colours: Rgb[]): Record<string, unknown>[]
       named = true;
       j = e;
     }
-    out.push({ seg: [{ id: seg, fx: 0, i }] });
+    // No fx (a frozen segment ignores its effect; an fx change would start an effect blend); tt 0: no crossfade.
+    out.push({ tt: 0, seg: [{ id: seg, i }] });
   }
   return out;
 }

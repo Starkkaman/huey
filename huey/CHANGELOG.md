@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.4
+
+- Fix: a WLED strip no longer flashes black when you change a 4–5 colour gradient. The live preview keeps the
+  strip's effect (no effect blend), every preview and the final palette select skip WLED's crossfade, and the
+  final select is a single write that changes the effect only when it has to.
+
 ## 0.1.3
 
 - Fix: dragging a stop on a 4–5 colour WLED gradient no longer drops colours 4 and 5 while you drag. The strip now
