@@ -90,6 +90,9 @@ const lastPost = (fake: FakeWled) => fake.posts.at(-1);
 const STILL = { sx: 0, ix: 112, c1: 0, o1: false, o2: false, o3: false };
 const isSelect = (b: unknown) => (b as { v?: boolean }).v === true;
 const isPreview = (b: unknown) => Array.isArray((b as { seg?: { i?: unknown }[] }).seg?.[0]?.i);
+/** The post before the first preview that puts a segment not on the Palette effect on it (still, tt 0). */
+const FX_POST = { tt: 0, seg: [{ id: 0, fx: 11, ...STILL }] };
+const kindOf = (b: unknown) => (isPreview(b) ? 'preview' : isSelect(b) ? 'select' : 'other');
 /** Let the last 4–5 stop write settle (400 ms) and wait for its upload (the n-th) and select. */
 async function settle(clock: FakeClock, fake: FakeWled, n: number) {
   await clock.advance(400);
@@ -198,15 +201,18 @@ describe('wled driver: stops', () => {
     const { fake, driver, ctx, clock } = await setup();
     await driver.apply({ lightId: 'light.demo_strip', stops: [RED, YELLOW, GREEN, BLUE, MAGENTA] }, ctx);
     expect(fake.uploads).toEqual([]);
-    expect(fake.posts).toHaveLength(1);
-    expect(isPreview(fake.posts[0])).toBe(true);
+    // The strip starts solid (fx 0): the Palette effect first, then the LEDs (fx left alone).
+    expect(fake.posts).toHaveLength(2);
+    expect(fake.posts[0]).toEqual(FX_POST);
+    expect(isPreview(fake.posts[1])).toBe(true);
     await settle(clock, fake, 1);
     expect(fake.uploads.map((u) => u.name)).toEqual(['palette0.json']);
     expect(JSON.parse(fake.uploads[0]!.content)).toEqual({
       palette: [0, 255, 0, 0, 64, 255, 255, 0, 128, 0, 255, 0, 191, 0, 0, 255, 255, 255, 0, 255],
     });
-    expect(lastPost(fake)).toEqual({ seg: [{ id: 0, col: [[255, 0, 0], [255, 255, 0], [0, 255, 0]], pal: 255, fx: 11, ...STILL, frz: false }], v: true });
-    expect(fake.state.seg[0]).toMatchObject({ pal: 255, frz: false });
+    expect(lastPost(fake)).toEqual({ tt: 0, seg: [{ id: 0, col: [[255, 0, 0], [255, 255, 0], [0, 255, 0]], pal: 255, ...STILL, frz: false }], v: true });
+    expect(fake.state.seg[0]).toMatchObject({ pal: 255, fx: 11, frz: false });
+    expect(fake.blackFrames).toEqual([]);
   });
 
   it('falls back to 3 stops (with one toast) when the firmware has no custom palettes', async () => {
@@ -267,13 +273,13 @@ describe('wled driver: stops', () => {
       drags.push(stops);
       await driver.apply({ lightId: id, stops }, ctx);
       await clock.advance(100);
-      expect(fake.state.seg[0]).toMatchObject({ frz: true, fx: 0 });
+      expect(fake.state.seg[0]).toMatchObject({ frz: true, fx: 11 });
     }
     const previews = fake.posts.slice(from);
     expect(previews).toHaveLength(drags.length);
     expect(fake.uploads).toHaveLength(1);
     previews.forEach((body, n) => {
-      expect(body).toEqual({ seg: [{ id: 0, fx: 0, i: expect.any(Array) }] });
+      expect(body).toEqual({ tt: 0, seg: [{ id: 0, i: expect.any(Array) }] });
       const leds = painted(body, 44);
       const stops = drags[n]!;
       // Every LED painted; each stop's colour sits at its palette position (k / 4 of the strip).
@@ -288,8 +294,10 @@ describe('wled driver: stops', () => {
     await settle(clock, fake, 2);
     expect(JSON.parse(fake.uploads[1]!.content)).toEqual(paletteFile(final));
     const after = fake.posts.slice(from + drags.length);
-    expect(after).toEqual([{ seg: [{ id: 0, col: gradientColours(final), pal: 200, fx: 11, ...STILL, frz: false }], v: true }]);
+    expect(after).toEqual([{ tt: 0, seg: [{ id: 0, col: gradientColours(final), pal: 200, ...STILL, frz: false }], v: true }]);
     expect(fake.state.seg[0]).toMatchObject({ frz: false, fx: 11, pal: 200, sx: 0 });
+    expect(fake.tts.slice(from)).toEqual(Array.from({ length: drags.length + 1 }, () => 0));
+    expect(fake.blackFrames).toEqual([]);
     // The strip ends on the uploaded palette, which looks like the last preview.
     expect(fake.render(0)).toEqual(perLedColours(final, 44));
     expect(fake.render(0)).toEqual(painted(previews.at(-1), 44));
@@ -318,11 +326,11 @@ describe('wled driver: stops', () => {
     await clock.advance(2000);
     await new Promise((r) => setTimeout(r, 100));
     expect(fake.uploads).toEqual([]);
-    expect(fake.posts).toEqual([]);
+    expect(fake.posts).toEqual([FX_POST]);
     release();
     await applying;
     await vi.waitFor(() => expect(isSelect(lastPost(fake))).toBe(true));
-    expect(fake.posts.map((b) => (isPreview(b) ? 'preview' : isSelect(b) ? 'select' : 'other'))).toEqual(['preview', 'select']);
+    expect(fake.posts.map(kindOf)).toEqual(['other', 'preview', 'select']);
     expect(fake.state.seg[0]?.frz).toBe(false);
   });
 
@@ -334,15 +342,15 @@ describe('wled driver: stops', () => {
     const later: Hs[] = [RED, YELLOW, GREEN, [200, 1], MAGENTA];
     await driver.apply({ lightId: id, stops: later }, ctx);
     await vi.waitFor(() => expect(fake.uploads).toHaveLength(1));
-    const kinds = () => fake.posts.map((b) => (isPreview(b) ? 'preview' : isSelect(b) ? 'select' : 'other'));
-    expect(kinds()).toEqual(['preview', 'select', 'preview']);
+    const kinds = () => fake.posts.map(kindOf);
+    expect(kinds()).toEqual(['other', 'preview', 'select', 'preview']);
     // The next upload waits for the rate limit (1.5 s after the first).
     await clock.advance(1000);
     await new Promise((r) => setTimeout(r, 50));
     expect(fake.uploads).toHaveLength(1);
     await clock.advance(500);
     await vi.waitFor(() => expect(fake.uploads).toHaveLength(2));
-    await vi.waitFor(() => expect(kinds()).toEqual(['preview', 'select', 'preview', 'select']));
+    await vi.waitFor(() => expect(kinds()).toEqual(['other', 'preview', 'select', 'preview', 'select']));
     expect(fake.render(0)).toEqual(perLedColours(later, 44));
   });
 
@@ -364,7 +372,7 @@ describe('wled driver: stops', () => {
     const id = 'light.demo_strip';
     const five = [RED, YELLOW, GREEN, BLUE, MAGENTA];
     stored.set(id, five);
-    // The upload fails: the strip stays frozen on the preview (fx 0, col[0] red).
+    // The upload fails: the strip stays frozen on the preview (on the Palette effect, col[0] red).
     ctx.fetch = (url: string | URL | Request, init?: RequestInit) =>
       String(url).endsWith('/upload') ? Promise.resolve(new Response('no', { status: 500 })) : fetch(url, init);
     await driver.apply({ lightId: id, stops: five }, ctx);
@@ -372,7 +380,7 @@ describe('wled driver: stops', () => {
     await clock.advance(300);
     await vi.waitFor(() => expect(fake.requests.filter((r) => r === 'GET /json/state').length).toBeGreaterThan(1));
     await driver.poll();
-    expect(fake.state.seg[0]).toMatchObject({ frz: true, fx: 0 });
+    expect(fake.state.seg[0]).toMatchObject({ frz: true, fx: 11 });
     expect(published).toEqual([]);
     await driver.apply({ lightId: id, stops: [RED, GREEN] }, ctx);
     expect(lastPost(fake)).toEqual({ seg: [{ id: 0, col: gradientColours([RED, GREEN]), pal: 4, fx: 11, ...STILL, frz: false }] });
@@ -381,10 +389,52 @@ describe('wled driver: stops', () => {
     expect(lastPost(fake)).toEqual({ seg: [{ id: 0, col: [[0, 255, 0]], pal: 0, fx: 0 }] });
   });
 
+  it('no black flash: one 5-stop change on the Palette effect is preview, upload, select; no fx, tt 0 on every post', async () => {
+    const { fake, driver, ctx, clock } = await setup({ ver: '16.0.1', leds: 44, gradient: true });
+    await driver.ready(fake.host);
+    const five: Hs[] = [RED, YELLOW, GREEN, BLUE, MAGENTA];
+    await driver.apply({ lightId: 'light.demo_strip', stops: five }, ctx);
+    await settle(clock, fake, 1);
+    const writes = fake.requests.filter((r) => r.startsWith('POST'));
+    expect(writes).toEqual(['POST /json/state', 'POST /upload', 'POST /json/state']);
+    expect(fake.posts).toEqual([
+      { tt: 0, seg: [{ id: 0, i: expect.any(Array) }] },
+      { tt: 0, seg: [{ id: 0, col: gradientColours(five), pal: 200, ...STILL, frz: false }], v: true },
+    ]);
+    expect(painted(fake.posts[0], 44)).toEqual(perLedColours(five, 44));
+    // No post changes the effect (no effect blend), every post skips the crossfade, no frame of black.
+    expect(fake.posts.some((b) => (b as { seg: { fx?: number }[] }).seg[0]!.fx !== undefined)).toBe(false);
+    expect(fake.tts).toEqual([0, 0]);
+    expect(fake.blackFrames).toEqual([]);
+    expect(fake.state.seg[0]).toMatchObject({ fx: 11, pal: 200, frz: false });
+    // A second change: the same three writes, still no fx.
+    await clock.advance(2000);
+    await driver.apply({ lightId: 'light.demo_strip', stops: [RED, YELLOW, GREEN, [200, 1], MAGENTA] }, ctx);
+    await settle(clock, fake, 2);
+    expect(fake.posts.slice(2).map(kindOf)).toEqual(['preview', 'select']);
+    expect(fake.posts.some((b) => (b as { seg: { fx?: number }[] }).seg[0]!.fx !== undefined)).toBe(false);
+    expect(fake.tts).toEqual([0, 0, 0, 0]);
+    expect(fake.blackFrames).toEqual([]);
+  });
+
+  it('no black flash on a long segment: the first "i" post paints from LED 0, the rest follows at once', async () => {
+    const { fake, driver, ctx, clock } = await setup({ ver: '16.0.1', leds: 300, gradient: true });
+    await driver.ready(fake.host);
+    const five: Hs[] = [RED, YELLOW, GREEN, BLUE, MAGENTA];
+    await driver.apply({ lightId: 'light.demo_strip', stops: five }, ctx);
+    expect(fake.posts.map(kindOf)).toEqual(['preview', 'preview']);
+    expect(fake.posts.every((b) => (b as { tt?: number }).tt === 0)).toBe(true);
+    // Only LEDs past the first post's 256 wait (one post) on WLED's first-freeze black.
+    expect(fake.blackFrames).toEqual([{ post: 0, seg: 0, reason: 'unpainted' }]);
+    expect(fake.render(0)).toEqual(perLedColours(five, 300));
+    await settle(clock, fake, 1);
+    expect(fake.blackFrames).toHaveLength(1);
+  });
+
   it('per-LED posts: hex colours, runs as ranges, long segments split with a start index', () => {
     const red: Rgb = [255, 0, 0];
     const blue: Rgb = [0, 0, 255];
-    expect(ledPosts(1, [red, blue, blue, blue, red])).toEqual([{ seg: [{ id: 1, fx: 0, i: ['FF0000', 1, 4, '0000FF', 'FF0000'] }] }]);
+    expect(ledPosts(1, [red, blue, blue, blue, red])).toEqual([{ tt: 0, seg: [{ id: 1, i: ['FF0000', 1, 4, '0000FF', 'FF0000'] }] }]);
     const long = ledPosts(0, Array.from({ length: 300 }, (_, j): Rgb => [j % 2 ? 255 : 0, 0, 0]));
     expect(long).toHaveLength(2);
     const leds = Array.from({ length: 300 }, () => [9, 9, 9]);
@@ -405,7 +455,7 @@ describe('wled driver: custom palette ids', () => {
     await settle(clock, fake, 1);
     expect(fake.uploads.map((u) => u.name)).toEqual(['palette0.json']);
     expect(fake.requests).toContain('GET /json/palx');
-    expect(lastPost(fake)).toEqual({ seg: [{ id: 0, col: [[255, 0, 0], [255, 255, 0], [0, 255, 0]], pal: 200, fx: 11, ...STILL, frz: false }], v: true });
+    expect(lastPost(fake)).toEqual({ tt: 0, seg: [{ id: 0, col: [[255, 0, 0], [255, 255, 0], [0, 255, 0]], pal: 200, ...STILL, frz: false }], v: true });
     expect(fake.state.seg[0]).toMatchObject({ pal: 200, fx: 11, sx: 0, ix: 112, c1: 0, o1: false, o2: false, o3: false });
   });
 
