@@ -50,8 +50,8 @@ Browser (ingress iframe) ⇄ /api/ws (Huey server) ⇄ HA websocket (Supervisor 
 A driver claims entities and declares capabilities. Built-in:
 - `ha-light`: any `light.*` — colour (hs/xy/rgb), colour temp, brightness via `light.turn_on`.
 - `wled`: lights whose entity belongs to the `wled` integration. Host from the config entry. Gradients: 1–3 stops via
-  `POST http://<host>/json/state` `{seg:[{col,pal}]}` (Color Gradient palette); 4–5 stops by uploading a custom
-  palette (`/upload` palette file) — feature-detect, fall back to 3. Native effects from `/json/eff` + `/json/fxdata`,
+  `POST http://<host>/json/state` `{seg:[{col,pal}]}` (Color Gradient palette); 4–5 stops painted per LED
+  (`{seg:[{i:[…]}]}`, frozen segment; no flash writes; repainted after a WLED restart) — fall back to 3 on old firmware. Native effects from `/json/eff` + `/json/fxdata`,
   palettes from `/json/pal`; speed/intensity via `sx`/`ix`.
 - User drivers, two kinds:
   1. **YAML driver** (no code): `drivers/<name>.yaml` — `match:` (entity ids, integration, or name pattern) +
