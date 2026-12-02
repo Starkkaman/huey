@@ -85,3 +85,16 @@ app may `import type` them).
   `rateLimits.lights[id]` ?? `rateLimits.drivers[driver]` ?? driver default (400 ms). Commands without a transition
   get one of about the interval. Failed calls become an error `toast` (same text at most once per 5 s).
 - In the add-on, HTTP and `/api/ws` only accept the Supervisor ingress proxy (and loopback); others get 403.
+
+## Effect params (contract for the engine)
+`effectStart { effect, lightIds, params }` — `effect` and its `params`:
+- `drift` `{ lapMin: number (1..120), spread: "together"|"staggered" }`
+- `sync` `{ sourceId: string, range: "true"|"softened"|"pastel", maxSat: 0..1, cap: 0..1 (brightness cap),
+  method: "change"|"interval"|"smooth", everyS: 2..30, transitionS: 0.5..5, pauseWhenPaused: boolean }`
+- built-ins `breathe | candle | fireplace | aurora | ocean | sunset | sunrise | party | rainbow`
+  `{ speed: 0..1, intensity: 0..1, durationMin?: 1..120 (sunset/sunrise only) }`
+- `native` (strips only) `{ fx: string (WLED effect name), speed: 0..255, intensity: 0..255, palette?: string }`
+When a bulb effect runs with strips in `lightIds`, the engine runs the strip twin natively
+(candle→"Fire 2012", ocean→"Pacifica", aurora→"Aurora", rainbow→"Rainbow", party→"Colorloop", breathe→"Breathe");
+fireplace/sunset/sunrise/drift/sync drive strips through `stops`.
+`effectParams { runId, params }` merges into the running params.
