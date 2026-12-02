@@ -123,7 +123,8 @@ app may `import type` them).
 - Rate limits: one command in flight per light, coalesced to the latest wanted state, min interval per light =
   `rateLimits.lights[id]` ?? `rateLimits.drivers[driver]` ?? driver default (400 ms). Commands without a transition
   get one of about the interval. Failed calls become an error `toast` (same text at most once per 5 s).
-- In the add-on, HTTP and `/api/ws` only accept the Supervisor ingress proxy (and loopback); others get 403.
+- In the add-on, HTTP, `/api/ws` and `/api/live` only accept the Supervisor ingress proxy (and loopback); others get 403
+  (websockets: the upgrade is refused).
 
 ## Effect params (contract for the engine)
 `effectStart { effect, lightIds, params }` — `effect` and its `params`:
@@ -212,3 +213,60 @@ How the engine (task 6, `server/src/engine/`) runs the effect contract above.
   `driversReload` without a drivers folder configured (tests only) answers `ok: false`. Load errors and
   `match`/`caps` errors also come as an error `toast` (`Driver <file>: <error>`); `apply` errors come as the
   usual command-failed toast.
+
+## Live LED feed
+A separate, read-only websocket for dashboard cards (since 0.2.0): a WLED strip's real LEDs, live.
+
+**Endpoint:** `GET /api/live?entity_id=<light entity id>` (websocket upgrade) on the same server and port as
+`/api/ws`. Through ingress it is `/api/hassio_ingress/<token>/api/live?entity_id=light.x`. The same guard as
+`/api/ws` applies: in the add-on only the Supervisor ingress proxy (and loopback) may connect; dev mode allows
+everyone. Any path ending in `/api/live` is the feed.
+
+**Server → client** (text frames, JSON):
+- `{"t":"hello","entity_id":"light.x","n":<LEDs>}` once, as soon as Huey knows the strip's segments. `n` is the
+  LED count of the light's segment (`stop − start`; 2D: width × height).
+- `{"t":"frame","leds":"RRGGBBRRGGBB…"}`: uppercase hex, 6 chars per LED, the light's own segment LEDs in strip
+  order (`start..stop−1`; 2D: row by row). At most 10 frames/s per client, only when the LEDs changed, plus the
+  last frame again after 5 s without one (keep-alive). If the segment is resized the frames follow the new length
+  (no second `hello`): `leds.length / 6` is always the LED count.
+- `{"t":"off"}` when the strip (WLED `on`) or the light's segment is off; repeated every 5 s while it stays off
+  (keep-alive). The next change back on sends a frame at once.
+- `{"t":"error","code":"unknown_entity"|"not_wled"|"unreachable","msg":"…"}`:
+  - `unknown_entity` (no such light, or no `entity_id`) and `not_wled` (a light that is not a WLED device of
+    HA's `wled` integration, or a group) are followed by a close (code 1000). Right after Huey starts, an unknown
+    id waits up to 10 s for the lights to load from HA before `unknown_entity`.
+  - `unreachable`: the WLED device does not answer. The socket stays open; Huey keeps retrying (every 3 s) and
+    sends frames again when it is back. Sent once per outage (the keep-alive pauses meanwhile); it can come
+    before `hello` when the device is down when the client connects.
+
+**Client → server:** nothing. Closing the socket unsubscribes.
+
+**Which LEDs:** a segment light (`unique_id` `<mac>_<seg>`) shows its segment; the main light (`<mac>`) shows the
+only segment, or the whole strip (`0..leds.count`) when the device has several segments.
+
+**Brightness:** frames are the colours WLED itself reports in its live view, with the global brightness and the
+segment brightness already applied (WLED scales the live view; Huey does not scale again). The test fake does the
+same (`pixels()`: colour × `bri`/255 × segment `bri`/255, black when off).
+
+**Upstream (how Huey reads WLED):** one connection per WLED host, shared by every listener of that host (WLED
+allows few websocket clients), open only while at least one client listens and closed 5 s after the last one
+leaves. Huey opens WLED's websocket `ws://<host>/ws` and sends `{"lv":true}`; WLED answers with its state + info
+JSON (also pushed after every change: on/off, segments) and binary live-view frames: byte 0 `'L'`, byte 1 version
+(1 = 1D: RGB triples from byte 2; 2 = 2D: bytes 2–3 width and height, RGB triples from byte 4). Long strips come
+downsampled (every n-th LED, n = ⌈LEDs / samples⌉; 2D scaled per axis) and are mapped back onto the segment range.
+Fallback: when the websocket fails, or no live-view frame came for 2 s (older firmware, another live-view client
+took it), Huey polls `GET /json/live` (`{"leds":["RRGGBB",…],"n":step}`) at 5 Hz, plus `/json/state` once a second
+(and `/json/info` once) while the websocket is closed; it tries the websocket / `{"lv":true}` again every 30 s.
+Slow clients: when a client's socket still has more than 16 KB unsent, frames are dropped (never queued); the next
+change or the keep-alive sends the current frame.
+
+**From an HA dashboard card** (logged in as an admin user, through HA's own websocket connection `hass`):
+1. Find the add-on: `hass.callWS({ type: "supervisor/api", endpoint: "/addons/<slug>/info", method: "get" })` →
+   `ingress_url` (e.g. `/api/hassio_ingress/<token>/`). `<slug>` is the installed add-on's slug,
+   `<repository id>_huey` for this repository (shown in the add-on page's URL).
+2. Get an ingress session: `hass.callWS({ type: "supervisor/api", endpoint: "/ingress/session", method: "post" })`
+   → `{ session }`; set it as the cookie `ingress_session=<session>; path=/api/hassio_ingress/; SameSite=Strict`
+   (plus `Secure` on https). Keep it alive like HA's frontend does: `POST /ingress/validate_session` with
+   `{ session }` every minute or so (sessions expire).
+3. Open `wss://<origin><ingress_url>api/live?entity_id=light.x` (`ws://` on plain http). The browser sends the
+   cookie with the websocket handshake; the Supervisor proxies it to Huey.

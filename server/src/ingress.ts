@@ -20,3 +20,13 @@ export function isAllowedRemote(addr: string | undefined, dev: boolean): boolean
 export function requestAllowed(req: IncomingMessage, dev: boolean): boolean {
   return isAllowedRemote(req.socket.remoteAddress, dev);
 }
+
+/** Websocket upgrade route: the browser protocol (`…/api/ws`) or the live LED feed (`…/api/live`), both behind the
+ * same guard (also through the ingress path /api/hassio_ingress/<token>/…); null = refuse. */
+export function upgradeRoute(req: IncomingMessage, dev: boolean): 'ws' | 'live' | null {
+  if (!requestAllowed(req, dev)) return null;
+  const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+  if (pathname.endsWith('/api/ws')) return 'ws';
+  if (pathname.endsWith('/api/live')) return 'live';
+  return null;
+}

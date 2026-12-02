@@ -39,4 +39,25 @@ describe('fake HA', () => {
     expect(state.seg[0]?.pal).toBe(4);
     expect(fake.getState('light.tv_strip')?.attributes.brightness).toBe(77);
   });
+
+  it('serves the WLED live view: /json/live and binary L frames on /ws after {"lv":true}', async () => {
+    const base = `http://${fake.wled.host}`;
+    const live = (await (await fetch(`${base}/json/live`)).json()) as { leds: string[]; n: number };
+    expect(live.n).toBe(1);
+    expect(live.leds).toHaveLength(60);
+    expect(live.leds[0]).toMatch(/^[0-9A-F]{6}$/);
+    const ws = new WebSocket(`ws://${fake.wled.host}/ws`);
+    const frames: Buffer[] = [];
+    const texts: string[] = [];
+    ws.on('message', (raw: Buffer, binary) => (binary ? frames.push(raw) : texts.push(String(raw))));
+    await new Promise((r) => ws.once('open', r));
+    ws.send(JSON.stringify({ lv: true }));
+    await new Promise((r) => setTimeout(r, 150));
+    ws.close();
+    expect(JSON.parse(texts[0]!)).toHaveProperty('state.seg');
+    expect(frames.length).toBeGreaterThanOrEqual(2);
+    expect(frames[0]![0]).toBe(0x4c);
+    expect(frames[0]![1]).toBe(1);
+    expect(frames[0]!.length).toBe(2 + 60 * 3);
+  });
 });

@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { builtinRegistry, isWledDriver, type DriverContext, type DriverRegistry } from './drivers/index.js';
+import { segmentOf } from './drivers/wled.js';
 import { UserDrivers } from './drivers/user/index.js';
 import { EffectRegistry } from './effects.js';
 import { Engine } from './engine/index.js';
@@ -15,9 +16,10 @@ import { Sources } from './engine/sources.js';
 import { HaClient } from './ha.js';
 import type { HaState } from './ha-types.js';
 import { Hub } from './hub.js';
-import { requestAllowed } from './ingress.js';
+import { requestAllowed, upgradeRoute } from './ingress.js';
 import { RateLimiter, systemClock, type Clock } from './limiter.js';
 import { Live } from './live.js';
+import { LiveFeed, type LiveFeedOptions } from './live-feed.js';
 import { log } from './log.js';
 import type { RegistrySnapshot } from './model.js';
 import { DEFAULT_MIN_INTERVAL_MS } from './settings.js';
@@ -41,6 +43,8 @@ export interface AppOptions {
   driverTimeoutMs?: number;
   /** Global engine cap (commands/s across non-WLED lights, default 8). */
   enginePerSecond?: number;
+  /** Live LED feed timings (tests). */
+  liveFeed?: LiveFeedOptions;
 }
 
 export interface App {
@@ -54,6 +58,7 @@ export interface App {
   sources: Sources;
   drivers: DriverRegistry;
   userDrivers: UserDrivers | null;
+  liveFeed: LiveFeed;
   close(): Promise<void>;
 }
 
@@ -257,11 +262,31 @@ export async function startApp(opts: AppOptions): Promise<App> {
     });
   });
 
+  // Live LED feed (/api/live, docs/PROTOCOL.md → Live LED feed): WLED lights by their host and segment.
+  const liveFeed = new LiveFeed(
+    {
+      resolve: (id) => {
+        if (!live.ready) return 'pending';
+        const l = live.modelLight(id);
+        if (!l) return { kind: 'unknown' };
+        if (l.platform !== 'wled' || !l.wledHost || l.members) return { kind: 'not_wled' };
+        const seg = segmentOf(l);
+        return seg !== undefined ? { kind: 'wled', host: l.wledHost, seg } : { kind: 'wled', host: l.wledHost };
+      },
+    },
+    { clock, ...opts.liveFeed },
+  );
+
   const wss = new WebSocketServer({ noServer: true });
   server.on('upgrade', (req, socket, head) => {
-    const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
-    if (!requestAllowed(req, dev) || !pathname.endsWith('/api/ws')) {
+    const route = upgradeRoute(req, dev);
+    if (!route) {
       socket.destroy();
+      return;
+    }
+    if (route === 'live') {
+      const entityId = new URL(req.url ?? '/', 'http://localhost').searchParams.get('entity_id') ?? '';
+      wss.handleUpgrade(req, socket, head, (ws: WebSocket) => liveFeed.attach(ws, entityId));
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws: WebSocket) => {
@@ -289,7 +314,9 @@ export async function startApp(opts: AppOptions): Promise<App> {
     sources,
     drivers,
     userDrivers,
+    liveFeed,
     close: async () => {
+      liveFeed.close();
       if (registryTimer) clearTimeout(registryTimer);
       engine.close();
       limiter.close();

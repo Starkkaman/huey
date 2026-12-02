@@ -50,6 +50,8 @@ the wheel, strips, effects, colour sync and troubleshooting.
 - **Colour sync:** rooms follow a colour source, such as a media player's artwork or a sensor holding colours.
 - **Scenes:** your Home Assistant scenes, plus *Save the house as a scene*.
 - **Phone, tablet, kiosk and desktop** layouts, day and night themes (Auto follows the sun).
+- **Live LED feed** for dashboard cards: a WLED strip's real LEDs about 10 times a second over a websocket through
+  ingress (`/api/live`, see [docs/PROTOCOL.md](docs/PROTOCOL.md#live-led-feed)).
 - **Drivers** for lights Home Assistant can't drive fully (pixel strips on ESPHome, MQTT controllers, …), including
   no-code YAML drivers: see [docs/DRIVERS.md](docs/DRIVERS.md) and [examples/drivers](examples/drivers).
 

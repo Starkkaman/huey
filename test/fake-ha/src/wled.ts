@@ -3,8 +3,13 @@
 // unreachable host. A segment can be frozen (`frz`; set it in `state`); a post with frz: false unfreezes it.
 // `render` gives what a segment shows. `tts` records each post's "tt"; `blackFrames` lists posts that would flash
 // black (an fx change on a frozen segment without tt: 0: WLED's effect blend from the frozen frame).
+// Live view like WLED's: /json/live ({"leds":["RRGGBB",…],"n":step}) and the /ws websocket (state + info JSON on
+// connect and after every change; {"lv":true} starts binary 'L' frames every 40 ms). Both show `pixels()`: the whole
+// strip with the global and segment brightness applied (black when off), every `step`-th LED when the strip is longer
+// than `maxLiveLeds`. `wsMode` 'state' answers /ws without live frames, 'off' refuses /ws.
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { WebSocketServer, type WebSocket } from 'ws';
 
 export interface WledSegment {
   id: number;
@@ -57,7 +62,12 @@ export interface FakeWledOptions {
   /** Start every segment on a 3-colour gradient ("Palette" effect, speed 0, "* Color Gradient") instead of a solid
    * colour (dev and UI stacks: a strip that shows 3 stops when read back). */
   gradient?: boolean;
+  /** Most LEDs the live view sends (WLED: 1024 on ESP32 over ws); longer strips send every n-th LED (default 1024). */
+  maxLiveLeds?: number;
 }
+
+/** /ws behaviour: 'live' (state + live view), 'state' (state only, {"lv":true} ignored), 'off' (upgrade refused). */
+export type FakeWsMode = 'live' | 'state' | 'off';
 
 export interface FakeWled {
   port: number;
@@ -75,8 +85,18 @@ export interface FakeWled {
   /** What a segment's LEDs show: solid (fx 0) or Color Gradient on the Palette effect (stops evenly over 0..255,
    * LEDs evenly over 0..255, linear RGB); undefined while frozen and for anything else. */
   render(segId: number): number[][] | undefined;
-  /** When true every request is dropped (connection destroyed), like an unreachable host. */
+  /** The whole strip as the live view shows it (RGB per LED, brightness applied, black when off). Segments other
+   * than solid / Color Gradient animate over time (a moving rainbow); a frozen segment shows its first colour. */
+  pixels(now?: number): number[][];
+  /** When true every request is dropped (connection destroyed), like an unreachable host; open /ws sockets close. */
   down: boolean;
+  /** /ws behaviour (default 'live'). */
+  wsMode: FakeWsMode;
+  /** /ws sockets open now, and opened in total. */
+  wsOpen: number;
+  wsConnects: number;
+  /** Binary live frames sent over /ws in total. */
+  liveFrames: number;
   onChange?: (state: WledState) => void;
   close(): Promise<void>;
 }
@@ -152,7 +172,12 @@ export async function startFakeWled(opts: FakeWledOptions = {}): Promise<FakeWle
     blackFrames: [],
     requests: [],
     render: () => undefined,
+    pixels: () => [],
     down: false,
+    wsMode: 'live',
+    wsOpen: 0,
+    wsConnects: 0,
+    liveFrames: 0,
     close: () => Promise.resolve(),
   };
   fake.render = (segId) => {
@@ -163,6 +188,29 @@ export async function startFakeWled(opts: FakeWledOptions = {}): Promise<FakeWle
     if (seg.fx !== WLED_EFFECTS.indexOf('Palette')) return undefined;
     if (seg.pal === palettes.indexOf('* Color Gradient')) return spreadStops(seg.col.slice(0, 3).map((c, i) => [i * 127.5, ...c]), count);
     return undefined;
+  };
+
+  fake.pixels = (now = Date.now()) => {
+    const total = fake.state.seg.reduce((m, s) => Math.max(m, s.stop), 0);
+    const out = Array.from({ length: total }, () => [0, 0, 0]);
+    if (!fake.state.on) return out;
+    for (const seg of fake.state.seg) {
+      if (!seg.on) continue;
+      const count = seg.stop - seg.start;
+      const shown = seg.frz
+        ? Array.from({ length: count }, () => [...(seg.col[0] ?? [0, 0, 0])])
+        : (fake.render(seg.id) ?? rainbow(count, now, seg.sx));
+      const k = (fake.state.bri / 255) * (seg.bri / 255);
+      shown.forEach((c, i) => (out[seg.start + i] = c.slice(0, 3).map((x) => Math.round(x * k))));
+    }
+    return out;
+  };
+  const maxLive = Math.max(1, opts.maxLiveLeds ?? 1024);
+  /** Every step-th LED of the strip (WLED: n = ((used - 1) / max) + 1). */
+  const livePixels = () => {
+    const all = fake.pixels();
+    const step = Math.floor((all.length - 1) / maxLive) + 1;
+    return { step, leds: all.filter((_, i) => i % step === 0) };
   };
 
   const info = () => ({
@@ -202,12 +250,17 @@ export async function startFakeWled(opts: FakeWledOptions = {}): Promise<FakeWle
           const post = fake.posts.length - 1;
           applyPatch(fake.state, body, (seg) => fake.blackFrames.push({ post, seg }));
           fake.onChange?.(fake.state);
+          pushState();
           send(200, body.v ? fake.state : { success: true });
         })
         .catch(() => send(400, { error: 9 }));
       return;
     }
     if (url.pathname === '/json/info') return send(200, info());
+    if (url.pathname === '/json/live') {
+      const { step, leds } = livePixels();
+      return send(200, { leds: leds.map((c) => c.map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase()), n: step });
+    }
     if (url.pathname === '/json/eff') return send(200, WLED_EFFECTS);
     if (url.pathname === '/json/pal') return send(200, palettes);
     if (url.pathname === '/json/fxdata') return send(200, WLED_EFFECTS.map((e) => (e === 'Palette' ? WLED_PALETTE_FXDATA : '')));
@@ -215,13 +268,87 @@ export async function startFakeWled(opts: FakeWledOptions = {}): Promise<FakeWle
     send(404, { error: 'not found' });
   });
 
+  // /ws: WLED's websocket. Full state + info on connect and after every change; {"lv":true} makes this socket the
+  // live-view client (one at a time, the last asker wins, like WLED) with an 'L' frame every 40 ms.
+  const wss = new WebSocketServer({ noServer: true });
+  let liveClient: WebSocket | null = null;
+  let liveTimer: NodeJS.Timeout | null = null;
+  const fullJson = () => JSON.stringify({ state: fake.state, info: info() });
+  function pushState() {
+    for (const c of wss.clients) if (c.readyState === c.OPEN) c.send(fullJson());
+  }
+  const sendLive = () => {
+    if (!liveClient || liveClient.readyState !== liveClient.OPEN || fake.wsMode !== 'live') return;
+    const { leds } = livePixels();
+    const buf = Buffer.alloc(2 + leds.length * 3);
+    buf[0] = 0x4c; // 'L'
+    buf[1] = 1; // 1D
+    leds.forEach((c, i) => buf.set(c, 2 + i * 3));
+    liveClient.send(buf);
+    fake.liveFrames++;
+  };
+  server.on('upgrade', (req, socket, head) => {
+    const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+    if (fake.down || fake.wsMode === 'off' || pathname !== '/ws') {
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      fake.wsOpen++;
+      fake.wsConnects++;
+      ws.send(fullJson());
+      ws.on('message', (raw, binary) => {
+        if (binary) return;
+        let msg: Record<string, unknown>;
+        try {
+          msg = JSON.parse(String(raw)) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+        if (msg.lv === true && fake.wsMode === 'live') {
+          liveClient = ws;
+          liveTimer ??= setInterval(sendLive, 40);
+        } else if (msg.lv === false && liveClient === ws) liveClient = null;
+      });
+      ws.once('close', () => {
+        fake.wsOpen--;
+        if (liveClient === ws) liveClient = null;
+        if (!liveClient && liveTimer) {
+          clearInterval(liveTimer);
+          liveTimer = null;
+        }
+      });
+    });
+  });
+  // `down` also drops open sockets (checked every 50 ms).
+  const downWatch = setInterval(() => {
+    if (fake.down) for (const c of wss.clients) c.terminate();
+  }, 50);
+
   await new Promise<void>((resolve) => server.listen(opts.port ?? 0, bindHost, resolve));
   fake.port = (server.address() as AddressInfo).port;
   fake.host = `${bindHost}:${fake.port}`;
   fake.close = () =>
     new Promise<void>((resolve) => {
+      clearInterval(downWatch);
+      if (liveTimer) clearInterval(liveTimer);
+      for (const c of wss.clients) c.terminate();
+      wss.close();
       server.closeAllConnections();
       server.close(() => resolve());
     });
   return fake;
+}
+
+/** A rainbow over `count` LEDs that moves with time (one lap every ~2 s at speed 128). */
+function rainbow(count: number, now: number, sx: number): number[][] {
+  const shift = ((now / 1000) * 180 * Math.max(1, sx)) / 128;
+  return Array.from({ length: count }, (_, i) => {
+    const h = (((i * 360) / Math.max(1, count) + shift) % 360 + 360) % 360;
+    const f = (n: number) => {
+      const k = (n + h / 60) % 6;
+      return Math.round(255 * (1 - Math.max(0, Math.min(k, 4 - k, 1))));
+    };
+    return [f(5), f(3), f(1)];
+  });
 }
