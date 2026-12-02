@@ -49,3 +49,4 @@ test/fake-ha/ — fake Home Assistant for dev and tests
 tools/dev.mjs — npm run dev: fake HA + server (tsx watch) + Vite
 tools/privacy-check.sh — denylist + generic pattern scan of tree and git history
 tools/make-icons.mjs — regenerates huey/icon.png and huey/logo.png
+docs/PROTOCOL.md — browser⇄server websocket messages (contract for server/ and web/)
