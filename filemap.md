@@ -26,7 +26,7 @@ huey/ — the Supervisor add-on
 
 server/ — Node 22 + TS (ws, yaml)
   src/index.ts — entry: env (HUEY_HA_URL/HUEY_HA_TOKEN or Supervisor), starts the app
-  src/app.ts — HTTP static server for web/dist + /api/ws; wires HA → Live → Hub and Hub → limiter → drivers
+  src/app.ts — HTTP static server for web/dist + /api/ws + /api/live; wires HA → Live → Hub and Hub → limiter → drivers
   src/hub.ts — browser protocol: hello/snapshot, batched light patches (≤ 10/s), intents, test blink, toasts
   src/protocol.ts — wire types of docs/PROTOCOL.md (type-only; web may import them)
   src/live.ts — live model: internal model → wire rooms/lights/scenes, diffs → patches, structure changes
@@ -42,7 +42,8 @@ server/ — Node 22 + TS (ws, yaml)
     colour.ts — rgb/hsv/hsl/kelvin maths, colour parsing, seeded PRNG
     ha-http.ts — HA HTTP base from the websocket URL, authenticated picture fetch
   src/settings.ts — settings defaults, patch validation/merge
-  src/ingress.ts — production guard: only the Supervisor ingress proxy (+ loopback)
+  src/ingress.ts — production guard: only the Supervisor ingress proxy (+ loopback); websocket upgrade routes (/api/ws, /api/live)
+  src/live-feed.ts — live LED feed /api/live (docs/PROTOCOL.md → Live LED feed): one shared WLED upstream per host (/ws live view, /json/live fallback), per-client segment slices ≤ 10/s, keep-alive, off, errors
   src/colour.ts — hs/kelvin → hex helpers
   src/drivers/ — driver interface (types.ts), registry (priority order), built-ins ha-light.ts and group.ts
   src/drivers/user/ — user drivers from $HUEY_DRIVERS (default /config/drivers): index.ts loader/status/reload,
@@ -62,6 +63,8 @@ server/ — Node 22 + TS (ws, yaml)
           wled-app.test.ts (WLED strips end to end)
           engine.test.ts (engine on a fake clock: effects, strips, sync, interplay, cap, resume) and
           engine-app.test.ts (artwork sync, native twins, interplay and resume end to end)
+          live-feed.test.ts (live LED feed vs the fake WLED: slicing, rate, keep-alive, off, errors, shared upstream,
+          /json/live fallback, frame parsing) and live-feed-app.test.ts (/api/live end to end, ingress guard)
 
 web/ — Vite + TS, no framework (base './' for ingress)
   index.html — the app shell: header, selection + options rows, wheel, rooms, sheets (scenes, bulbs, effects, save), ⋯ menu
@@ -97,7 +100,9 @@ test/fake-ha/ — fake Home Assistant for dev and tests
   src/wled.ts — fake WLED JSON API (/json/state, /json/info, /json/eff, /json/pal, /json/fxdata; options: firmware
                 version, segments, palette list, white, `gradient` start (3 colours in Color Gradient; used by
                 main.ts); `leds` per segment; a segment can be frozen (`frz`, cleared by frz: false); `tts` = each
-                post's tt; `render(seg)` = the LEDs a segment shows; `down` = unreachable)
+                post's tt; `render(seg)` = the LEDs a segment shows; `down` = unreachable; live view: `pixels()`
+                (brightness applied, animated fx move), /json/live, /ws with state pushes and 'L' frames after
+                {"lv":true}, `wsMode` live/state/off, `maxLiveLeds` downsampling)
   fixture.ts/server.ts option `sources`: a palette sensor + a media player with artwork
                 (HTTP /api/media_player_proxy/<id> with the token, setPicture, media_play/pause services)
   src/picture.ts — test artwork (colour bands as PNG/JPEG) served by the fake HA's media player proxy

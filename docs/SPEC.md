@@ -35,6 +35,7 @@ house; never copy its names or data into the repo). Behaviour and look follow th
 ## Architecture
 ```
 Browser (ingress iframe) ⇄ /api/ws (Huey server) ⇄ HA websocket (Supervisor proxy)
+Dashboard card ⇄ /api/live (live LED feed, read-only) ⇄ WLED /ws live view or /json/live
                                      ├─ Model: lights, areas, capabilities (from registries + states)
                                      ├─ Drivers: ha-light (default), wled, group, user drivers
                                      ├─ Engine: effects / drift / colour sync scheduler, per-light rate limiter

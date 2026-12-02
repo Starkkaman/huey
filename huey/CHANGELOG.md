@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- New: live LED feed for dashboard cards. A card can open `/api/live?entity_id=<light>` through ingress and gets a
+  WLED strip's real LEDs about 10 times a second (only when they change), plus "off" when the strip is off. Huey
+  keeps one connection per WLED device for all viewers (WLED's live view, or polling when that isn't available)
+  and closes it 5 s after the last viewer leaves.
+
 ## 0.1.6
 
 - Fix: WLED strips now crossfade smoothly during Drift and the other effects, like the bulbs. Each step uses
