@@ -5,6 +5,8 @@ export const DEFAULT_MIN_INTERVAL_MS = 400;
 export const MIN_INTERVAL_FLOOR_MS = 50;
 export const MIN_INTERVAL_CEIL_MS = 10_000;
 export const MAX_STOPS = 5;
+export const TRANSITION_RATIO_MIN = 0.1;
+export const TRANSITION_RATIO_MAX = 1;
 
 export function defaultSettings(): Settings {
   return {
@@ -74,6 +76,11 @@ function interval(key: string) {
   };
 }
 
+function ratio(x: unknown): number {
+  if (typeof x !== 'number' || !Number.isFinite(x)) throw new SettingsError('rateLimits.transitionRatio values must be numbers');
+  return Math.min(TRANSITION_RATIO_MAX, Math.max(TRANSITION_RATIO_MIN, x));
+}
+
 function palettes(v: unknown): Palette[] {
   if (!Array.isArray(v) || v.length > 100) throw new SettingsError('palettes must be a list (max 100)');
   return v.map((p) => {
@@ -87,7 +94,7 @@ function palettes(v: unknown): Palette[] {
 
 /**
  * Apply a client patch to settings. Scalars and lists replace; maps (lightIcons, stripStops, rateLimits.drivers,
- * rateLimits.lights) merge per key, a null value removes the key. Unknown keys or bad values throw SettingsError.
+ * rateLimits.lights, rateLimits.transitionRatio) merge per key, a null value removes the key. Unknown keys or bad values throw SettingsError.
  */
 export function applySettingsPatch(base: Settings, patch: unknown): Settings {
   if (!isObj(patch)) throw new SettingsError('patch must be an object');
@@ -116,10 +123,15 @@ export function applySettingsPatch(base: Settings, patch: unknown): Settings {
         next[key] = strList(key, v);
         break;
       case 'rateLimits':
-        if (!isObj(v)) throw new SettingsError('rateLimits must be { drivers?, lights? }');
-        for (const k of Object.keys(v)) if (k !== 'drivers' && k !== 'lights') throw new SettingsError(`unknown rateLimits key ${k}`);
+        if (!isObj(v)) throw new SettingsError('rateLimits must be { drivers?, lights?, transitionRatio? }');
+        for (const k of Object.keys(v)) if (k !== 'drivers' && k !== 'lights' && k !== 'transitionRatio') throw new SettingsError(`unknown rateLimits key ${k}`);
         if (v.drivers !== undefined) next.rateLimits.drivers = mergeRecord('rateLimits.drivers', next.rateLimits.drivers, v.drivers, interval(key));
         if (v.lights !== undefined) next.rateLimits.lights = mergeRecord('rateLimits.lights', next.rateLimits.lights, v.lights, interval(key));
+        if (v.transitionRatio !== undefined) {
+          const r = mergeRecord('rateLimits.transitionRatio', next.rateLimits.transitionRatio ?? {}, v.transitionRatio, ratio);
+          if (Object.keys(r).length) next.rateLimits.transitionRatio = r;
+          else delete next.rateLimits.transitionRatio;
+        }
         break;
       case 'stripStops':
         next.stripStops = mergeRecord(key, next.stripStops, v, (x) => {

@@ -77,6 +77,9 @@ app may `import type` them).
   `stops` are read back from the strip (every 5 s while a browser is connected, and after Huey's own writes) and
   arrive as `lights` patches when they differ from the stored ones (only for solid colour, the Color Gradient
   palette or Huey's custom palette; other effects/palettes leave the stored stops alone).
+  Stop count rule: the read-back reports the strip's real number of distinct stops (a solid strip is 1 stop; Color
+  Gradient is 3, or 2 when the middle colour is the midpoint); a strip with no stops known yet (none stored, none
+  read back) shows 3 in the UI. The dev/UI fake WLED starts on 3 colours in Color Gradient.
 - `icon` is `settings.lightIcons[id]` or a guess from the name: lamp, floor, ceiling, sconce, bedside, spot, strip,
   bulb. Hidden lights are still in the snapshot; clients filter with `settings.hiddenLights`.
 - `Scene.colours` are computed when a snapshot is built (not patched live). `sources`: see Engine notes; a change of
@@ -96,7 +99,8 @@ app may `import type` them).
 - `settings` `{ patch }`: scalars and lists replace; maps (`lightIcons`, `stripStops`, `rateLimits.drivers`,
   `rateLimits.lights`) merge per key and a `null` value removes a key. Unknown keys or bad values → `ok: false`,
   nothing changes. Settings shape: `theme`, `glow`, `icons`, `lightIcons`, `hiddenLights`, `roomOrder`,
-  `hiddenRooms`, `rateLimits { drivers, lights }` (ms, clamped 50..10000), `wizardDone`, `stripStops` (1..5),
+  `hiddenRooms`, `rateLimits { drivers, lights }` (ms, clamped 50..10000) + `rateLimits.transitionRatio` (per driver
+  id, 0.1..1, default 0.85; see Engine notes), `wizardDone`, `stripStops` (1..5),
   `palettes` (`{ name, colours: "#rrggbb"[] }[]`), `sources` (map entity id → `{ name?, pinned?, hidden?, player? }`,
   merged per key, `null` removes; see Engine notes), `effectMaxHours` (0..48, default 6, 0 = never). `wizardDone {}` sets `settings.wizardDone`; both answer with a
   `settings` broadcast.
@@ -124,9 +128,12 @@ How the engine (task 6, `server/src/engine/`) runs the effect contract above.
   `startedAt`) and resume after a restart (same `runId`). Runs that are past their time limit, or timed runs that are
   over, are dropped on resume. Start/stop/resume is logged at info level.
 - `effectStart` with an unknown `effect` answers `ok: false` (`unknown effect: <name>`). `native` runs carry
-  `native: true`.
-- Every light in a run steps on its own timer. Each step is sent with `transition` = the gap to the next step (candle
-  and fireplace: 0.8 × the gap; party: 0.2–0.8 s hops), aimed at where the effect should be when the transition ends.
+  `native: true`. The web app offers only the built-ins and, for strips, the effects/palettes every picked strip
+  lists in `caps.effects` / `caps.palettes` (none when the strip lists none).
+- Every light in a run steps on its own timer. Each step is sent with `transition` = 0.85 × the gap to the next step
+  (per driver: `settings.rateLimits.transitionRatio[driver]`; candle and fireplace: 0.8 × the gap; at least 0.4 s,
+  never longer than the gap; party: 0.2–0.8 s hops), aimed at where the effect should be at the end of the gap. A
+  transition as long as the gap runs into the next command, which makes some (Zigbee) bulbs stutter.
   Gaps are never shorter than the light's rate-limit interval, and at least: drift / breathe / ocean / rainbow /
   sunset / sunrise 2 s, aurora 3 s, candle / fireplace 1.5 s (with jitter), party 1 s.
 - Global cap: engine commands to non-WLED lights pass a gate of at most 8 per second (any 1 s window). Each light
@@ -152,7 +159,9 @@ How the engine (task 6, `server/src/engine/`) runs the effect contract above.
   driven (count = the stored stops, else `settings.stripStops`, else 3, up to `caps.maxStops`). `native` runs only
   touch WLED strips (`speed`/`intensity` 0..255 as `sx`/`ix`, `palette` by name); other lights in it are ignored.
   `effectParams` re-sends the native effect. A strip leaving a native run (and not joining another) gets its stored
-  stops back (or its colour as one stop).
+  stops back (or its colour as one stop), queued before the direct command that took it out; when the light is busy
+  in the limiter it waits behind the command in flight and coalesces with what follows (a newer `stops` replaces it,
+  a newer plain `hs` becomes its first stop).
 - Leaving runs (Server notes) also drops the light's queued engine commands, so a direct command is never followed
   by a stale effect step.
 - Colour sources (`sources` in the snapshot), found automatically, nothing app-specific:
@@ -172,7 +181,7 @@ How the engine (task 6, `server/src/engine/`) runs the effect contract above.
   of `cap`). Light i gets colour i (mod N); a strip's stop k gets colour i + k. `change`: sent when the palette or
   the options change, with `transitionS`; `interval`: every `everyS` (when the palette did not change, the colours
   move one light along); `smooth`: each light glides through the palette, one colour per `everyS`, steps ≥ 2 s
-  with transition = the gap. `pauseWhenPaused` (default true): nothing is sent while the source's player is
+  with transition = 0.85 × the gap (as above). `pauseWhenPaused` (default true): nothing is sent while the source's player is
   `paused`. Without a palette (unknown source, no picture yet) the run waits.
 
 ## Driver notes

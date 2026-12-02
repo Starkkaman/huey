@@ -171,4 +171,11 @@ describe('mergeCommand', () => {
       mergeCommand({ lightId: 'g', perMember: { a: { hs: [1, 1] }, b: { hs: [2, 1] } } }, { lightId: 'g', perMember: { b: { brightness: 1 } } }),
     ).toEqual({ lightId: 'g', perMember: { a: { hs: [1, 1] }, b: { hs: [2, 1], brightness: 1 } } });
   });
+
+  it('a newer colour on queued stops becomes stop 1; newer stops replace them', () => {
+    const st: DriverCommand = { lightId: 's', stops: [[0, 1], [120, 1], [240, 1]] };
+    expect(mergeCommand(st, { lightId: 's', hs: [60, 0.5], brightness: 0.4 })).toEqual({ lightId: 's', stops: [[60, 0.5], [120, 1], [240, 1]], brightness: 0.4 });
+    expect(mergeCommand(st, { lightId: 's', stops: [[10, 1]], hs: [60, 0.5] })).toEqual({ lightId: 's', stops: [[10, 1]], hs: [60, 0.5] });
+    expect(mergeCommand(st, { lightId: 's', brightness: 0.2 })).toEqual({ ...st, brightness: 0.2 });
+  });
 });

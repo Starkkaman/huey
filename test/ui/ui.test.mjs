@@ -200,7 +200,7 @@ describe('Huey UI', () => {
     h.close(); await p.context().close();
   });
 
-  test('5. strip stops: Colours N sends only `stops`; the server stores them (no gradients before the WLED driver)', async () => {
+  test('5. strip stops: 3 read back from the strip\'s gradient; Colours N sends only `stops`; the server stores them', async () => {
     const p = await open();
     await pickStrip(p);
     if (await stripIsStrip(p)) {
@@ -379,6 +379,56 @@ describe('Huey UI', () => {
     assert.equal(await p.$eval('#driftT', (e) => e.getAttribute('aria-pressed')), 'false', 'drift left without lights stops');
     await p.click('.fxc[data-k="sunset"] .stop');
     await waitFor(() => p.evaluate(() => window.__recv.filter((m) => m.type === 'effects').at(-1)?.effects.length === 0), 3000, 'no runs left');
+    await p.context().close();
+  });
+
+  test('12. every effect button the UI shows starts without an error (built-ins, strip effects, palettes)', async () => {
+    const p = await open();
+    const runs = () => p.evaluate(() => window.__recv.filter((m) => m.type === 'effects').at(-1)?.effects ?? []);
+    const bad = () => p.evaluate(() => window.__recv.filter((m) => (m.type === 'result' && !m.ok) || (m.type === 'toast' && m.kind === 'error')));
+    const wled = async (path) => (await fetch(`http://127.0.0.1:${stack.ports.wled}${path}`)).json();
+    // Lights tab: every built-in card starts its effect on the kitchen.
+    await pickRoom(p, 'kitchen');
+    await p.click('#fxK'); await p.waitForTimeout(200);
+    const keys = await p.$$eval('#fxGrid .fxc', (es) => es.map((e) => e.dataset.k));
+    assert.ok(keys.length >= 9, `built-in cards (${keys.join()})`);
+    for (const k of keys) {
+      await p.click(`.fxc[data-k="${k}"] .fxc-main`);
+      await waitFor(async () => (await runs()).some((r) => r.effect === k), 3000, `${k} running`);
+      assert.deepEqual(await bad(), [], `no error after starting ${k}`);
+    }
+    await p.click(`.fxc[data-k="${keys.at(-1)}"] .stop`);
+    await waitFor(async () => (await runs()).length === 0, 3000, 'built-ins stopped');
+    await p.click('#fxSheet .sh-x');
+    // Strip tab: only the strip's own effects (caps.effects), each one starts natively on the fake WLED.
+    await pickRoom(p, 'kitchen'); // unpick the kitchen again
+    await pickStrip(p);
+    await waitFor(() => stripIsStrip(p), 5000, 'the TV strip as a strip (fake WLED)');
+    await p.click('#fxK'); await p.click('#tabS'); await p.waitForTimeout(200);
+    const caps = (await srvLight(p, 'light.tv_strip')).caps, effList = await wled('/json/eff'), palList = await wled('/json/pal');
+    const tiles = await p.$$eval('#wGrid .wt', (es) => es.map((e) => e.dataset.w));
+    assert.ok(tiles.length > 0, 'strip effect tiles');
+    for (const n of tiles) assert.ok(caps.effects.includes(n), `tile ${n} is one of the strip's effects`);
+    for (const n of caps.effects) {
+      await p.fill('#wSearch', n);
+      const chips = await p.$$eval('#wRes .chip', (es) => es.map((e) => e.textContent));
+      assert.ok(chips.every((c) => caps.effects.includes(c)), `search offers only strip effects (${chips})`);
+      assert.ok(chips.includes(n), `search finds ${n}`);
+      await p.click(`#wRes .chip >> text="${n}"`);
+      await waitFor(async () => (await runs()).some((r) => r.native && r.params.fx === n), 3000, `${n} running`);
+      await waitFor(async () => (await wled('/json/state')).seg[0].fx === effList.indexOf(n), 3000, `fake WLED on ${n}`);
+      assert.deepEqual(await bad(), [], `no error after starting ${n}`);
+    }
+    const pals = await p.$$eval('#wPal .pal', (es) => es.map((e) => e.dataset.p));
+    assert.ok(pals.length > 0, 'palette chips');
+    for (const pal of pals) {
+      assert.ok(caps.palettes.includes(pal), `palette ${pal} is one of the strip's`);
+      await p.click(`#wPal .pal[data-p="${pal}"]`);
+      await waitFor(async () => (await wled('/json/state')).seg[0].pal === palList.indexOf(pal), 3000, `fake WLED palette ${pal}`);
+      assert.deepEqual(await bad(), [], `no error after palette ${pal}`);
+    }
+    await p.click('#wStop');
+    await waitFor(async () => (await runs()).length === 0, 3000, 'strip effect stopped');
     await p.context().close();
   });
 });

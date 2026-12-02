@@ -30,7 +30,11 @@ export async function startStack({ base = 18000, log = false } = {}) {
   const url = `http://127.0.0.1:${ports.vite}/`;
   const t0 = Date.now();
   for (;;) {
-    try { if ((await fetch(url)).ok) break; } catch { /* not up yet */ }
+    // Vite is often up before the server (tsx compiles first): wait for both, and for the server's HA link.
+    try {
+      const health = await (await fetch(`http://127.0.0.1:${ports.server}/api/health`)).json();
+      if (health.ha && (await fetch(url)).ok) break;
+    } catch { /* not up yet */ }
     if (Date.now() - t0 > 30000) { for (const p of procs) p.kill('SIGTERM'); throw new Error('dev stack did not start'); }
     await new Promise((r) => setTimeout(r, 250));
   }

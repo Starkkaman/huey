@@ -138,9 +138,11 @@ export function initEffects(h: FxHooks) {
   };
   $$('#fxSheet .rng').forEach((r) => r.addEventListener('input', () => rngP(r as HTMLInputElement)));
 }
-// the strip's own lists (caps); the static featured lists only when the strip reports none
-const stripEffects = () => { const fx = [...new Set(selStrips().flatMap((s) => s.caps.effects ?? []))]; return fx.length ? fx : WFX.map(([n]) => n); };
-const stripPalettes = () => { const p = [...new Set(selStrips().flatMap((s) => s.caps.palettes ?? []))]; return p.length ? p : Object.keys(WPAL); };
+// Only what the server knows (it refuses unknown effects/palettes): the names every picked strip lists in its caps.
+// A strip that lists none gets no native effects (WFX/WPAL only add previews to names the strip has).
+const common = (lists: string[][]) => (lists.length ? lists.reduce((a, b) => a.filter((n) => b.includes(n))) : []);
+const stripEffects = () => [...new Set(common(selStrips().map((s) => s.caps.effects ?? [])))];
+const stripPalettes = () => [...new Set(common(selStrips().map((s) => s.caps.palettes ?? [])))];
 function startNative(name: string) {
   const ids = selStrips().map((s) => s.id); if (!ids.length) return;
   const r = nativeRun(); if (r && r.params.fx === name) { stop(r); return; }

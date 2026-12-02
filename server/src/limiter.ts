@@ -44,6 +44,12 @@ export function mergeCommand(prev: DriverCommand | undefined, next: DriverComman
   const out: DriverCommand = { ...prev, ...n };
   if (n.hs) delete out.kelvin;
   else if (n.kelvin !== undefined) delete out.hs;
+  // A newer plain colour on a queued gradient (e.g. a strip's restore after a native effect, then a direct `set`)
+  // becomes its first stop: drivers let stops win over hs, so the colour would otherwise be lost.
+  if (n.hs && !n.stops && prev.stops?.length) {
+    out.stops = [n.hs, ...prev.stops.slice(1)];
+    delete out.hs;
+  }
   if (prev.perMember && n.perMember) {
     const pm = { ...prev.perMember };
     for (const [m, v] of Object.entries(n.perMember)) pm[m] = { ...(pm[m] ?? {}), ...defined(v) };

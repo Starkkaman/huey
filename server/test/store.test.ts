@@ -47,6 +47,11 @@ describe('settings patches', () => {
     expect(s.lightIcons).toEqual({ 'light.b': 'spot' });
     expect(s.hiddenLights).toEqual([]);
     expect(s.rateLimits).toEqual({ drivers: { 'ha-light': 50 }, lights: { 'light.a': 10000 } }); // clamped
+    s = applySettingsPatch(s, { rateLimits: { transitionRatio: { 'ha-light': 0.7, wled: 5 } } });
+    expect(s.rateLimits.transitionRatio).toEqual({ 'ha-light': 0.7, wled: 1 }); // clamped to 0.1..1
+    s = applySettingsPatch(s, { rateLimits: { transitionRatio: { 'ha-light': null, wled: null } } });
+    expect(s.rateLimits).toEqual({ drivers: { 'ha-light': 50 }, lights: { 'light.a': 10000 } });
+    expect(() => applySettingsPatch(s, { rateLimits: { transitionRatio: { wled: 'fast' } } })).toThrow(/transitionRatio/);
   });
 
   it('rejects unknown keys and bad values without changing the base', () => {
