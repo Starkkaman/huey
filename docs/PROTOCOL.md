@@ -79,7 +79,8 @@ app may `import type` them).
   palette or Huey's custom palette; other effects/palettes leave the stored stops alone).
 - `icon` is `settings.lightIcons[id]` or a guess from the name: lamp, floor, ceiling, sconce, bedside, spot, strip,
   bulb. Hidden lights are still in the snapshot; clients filter with `settings.hiddenLights`.
-- `Scene.colours` are computed when a snapshot is built (not patched live). `sources` is `[]` until the engine task.
+- `Scene.colours` are computed when a snapshot is built (not patched live). `sources`: see Engine notes; a change of
+  the source list comes as a fresh `snapshot`.
 - `set` needs at least one of `hs` / `kelvin` / `brightness`; `hs` wins over `kelvin`. Any unknown light id rejects
   the whole message (`ok: false`, nothing sent). Values are clamped (sat 0..1, brightness 0..1, kelvin to the
   light's range).
@@ -87,7 +88,7 @@ app may `import type` them).
   `error: "stored; gradients are not supported yet for this light"`. Stops in `setMany` items are stored the same way.
 - Leaving effect runs: `set`, `setMany`, `stops`, `power` with `on: false`, and `scene` (for the scene's lights) take
   the lights out of their runs; `effectStart` moves lights out of any other run. A run left without lights stops.
-  Effects are kept and broadcast but do not animate yet (engine task).
+  The engine animates the runs (Engine notes).
 - `test`: on at full brightness (transition 0) for 0.4 s, then the previous state is restored; the `result` comes
   after the restore is queued.
 - `sceneSave`: `scene.create` with `scene_id` = slug of the name and `snapshot_entities` = `lightIds` (default: all
@@ -96,7 +97,8 @@ app may `import type` them).
   `rateLimits.lights`) merge per key and a `null` value removes a key. Unknown keys or bad values → `ok: false`,
   nothing changes. Settings shape: `theme`, `glow`, `icons`, `lightIcons`, `hiddenLights`, `roomOrder`,
   `hiddenRooms`, `rateLimits { drivers, lights }` (ms, clamped 50..10000), `wizardDone`, `stripStops` (1..5),
-  `palettes` (`{ name, colours: "#rrggbb"[] }[]`). `wizardDone {}` sets `settings.wizardDone`; both answer with a
+  `palettes` (`{ name, colours: "#rrggbb"[] }[]`), `sources` (map entity id → `{ name?, pinned?, hidden?, player? }`,
+  merged per key, `null` removes; see Engine notes), `effectMaxHours` (0..48, default 6, 0 = never). `wizardDone {}` sets `settings.wizardDone`; both answer with a
   `settings` broadcast.
 - Rate limits: one command in flight per light, coalesced to the latest wanted state, min interval per light =
   `rateLimits.lights[id]` ?? `rateLimits.drivers[driver]` ?? driver default (400 ms). Commands without a transition
@@ -115,6 +117,63 @@ When a bulb effect runs with strips in `lightIds`, the engine runs the strip twi
 (candle→"Fire 2012", ocean→"Pacifica", aurora→"Aurora", rainbow→"Rainbow", party→"Colorloop", breathe→"Breathe");
 fireplace/sunset/sunrise/drift/sync drive strips through `stops`.
 `effectParams { runId, params }` merges into the running params.
+
+## Engine notes
+How the engine (task 6, `server/src/engine/`) runs the effect contract above.
+- Runs live on the server: they keep going with no browser connected, are saved in `huey.json` (`effects`, with
+  `startedAt`) and resume after a restart (same `runId`). Runs that are past their time limit, or timed runs that are
+  over, are dropped on resume. Start/stop/resume is logged at info level.
+- `effectStart` with an unknown `effect` answers `ok: false` (`unknown effect: <name>`). `native` runs carry
+  `native: true`.
+- Every light in a run steps on its own timer. Each step is sent with `transition` = the gap to the next step (candle
+  and fireplace: 0.8 × the gap; party: 0.2–0.8 s hops), aimed at where the effect should be when the transition ends.
+  Gaps are never shorter than the light's rate-limit interval, and at least: drift / breathe / ocean / rainbow /
+  sunset / sunrise 2 s, aurora 3 s, candle / fireplace 1.5 s (with jitter), party 1 s.
+- Global cap: engine commands to non-WLED lights pass a gate of at most 8 per second (any 1 s window). Each light
+  has at most one waiting command (newer steps replace it) and lights are served round-robin. Direct commands from
+  browsers do not pass the gate; everything still goes through the per-light rate limiter.
+- Unavailable lights are skipped (checked again every few seconds); on/off-only lights are left out; white-only lights
+  get a colour temperature for the effect's hue; brightness-only lights only get the brightness part.
+- Time limit: effects other than `drift` and `sync` stop after `settings.effectMaxHours` (default 6).
+- `drift`: hue + 360° × t / lapMin from each light's (or stop's) own colour (pale/white lights drift at saturation
+  ≥ 0.35). Gap = max(lap / 360, 2 s, interval), so one step is at most a degree on slow laps. `staggered` lags each
+  room by 1/N of a lap (with a single room: each light). Brightness is left alone.
+- Built-ins (`speed` → cadence, `intensity` → amplitude, both default 0.5): breathe alternates the light's brightness
+  and a lower one (half a breath per step, same colour); candle 24–34° warm hues with brightness flicker; fireplace
+  8–28° with deeper flicker and a per-bulb swell; aurora greens/teals/violets (120–290°); ocean blues/teals
+  (180–230°) in a wave across the lights; party hops ≥ 90° per step; rainbow hue walk spread across the lights.
+  Lights that are off are turned on (brightness 0.8, or the light's own brightness when on).
+- `sunset` (`durationMin`, default 30): from each light's colour and brightness to warm dim (22°, 4 %) with an ease,
+  then off exactly at the end; lights that were off are left alone. `sunrise`: 1 % deep warm → warm dim (35 %) →
+  near-neutral (38°, low saturation) at 60–100 % (`intensity`). Both put `params.progress` (0..1, steps of 0.01) in
+  the run and broadcast `effects` as it moves; the run stops by itself at the end.
+- Strips: a strip in a bulb effect runs the WLED twin natively (table above; `sx`/`ix` = speed/intensity × 255)
+  when the strip lists that effect; otherwise, and for fireplace / sunset / sunrise / drift / sync, its stops are
+  driven (count = the stored stops, else `settings.stripStops`, else 3, up to `caps.maxStops`). `native` runs only
+  touch WLED strips (`speed`/`intensity` 0..255 as `sx`/`ix`, `palette` by name); other lights in it are ignored.
+  `effectParams` re-sends the native effect. A strip leaving a native run (and not joining another) gets its stored
+  stops back (or its colour as one stop).
+- Leaving runs (Server notes) also drops the light's queued engine commands, so a direct command is never followed
+  by a stale effect step.
+- Colour sources (`sources` in the snapshot), found automatically, nothing app-specific:
+  `sensor` = any entity except lights/scenes/groups/media players/… whose state holds `#rgb`/`#rrggbb` colours (one
+  or several, or a JSON list) or whose attributes named `rgb_color`, `rgb`, `color(s)`, `colour(s)`, `palette`,
+  `hex`, `hex_color(s)`, `dominant_color(s)`, `accent_color` hold hex strings (also without `#`), `[r, g, b]`
+  lists or `{r, g, b}` (up to 8 colours); `artwork` = any `media_player` with an `entity_picture`. Ids are
+  `sensor:<entity id>` / `artwork:<entity id>`. A source stays listed while its entity exists. Settings `sources`
+  can rename (`name`), hide (`hidden`), pin (`pinned`: listed first, even when nothing is detected on it) and link a
+  `player` (media_player) whose pause holds a sensor sync.
+- Artwork: the picture is fetched from HA's HTTP API next to the websocket (add-on: `http://supervisor/core` +
+  `Authorization: Bearer SUPERVISOR_TOKEN`; dev: the `HUEY_HA_URL` host over http with `HUEY_HA_TOKEN`), decoded in
+  pure JS (PNG, JPEG), sampled down to 48×48 and reduced with k-means to 5 colours, most covering first; cached by
+  picture URL (32 entries). A failed picture is retried after 60 s.
+- `sync`: each colour goes through the range (HSL: softened = saturation × 0.75, lightness lifted 15 % towards white;
+  pastel = × 0.5, lifted 35 %), then saturation ≤ `maxSat`, brightness = `cap` × the colour's value (at least 25 %
+  of `cap`). Light i gets colour i (mod N); a strip's stop k gets colour i + k. `change`: sent when the palette or
+  the options change, with `transitionS`; `interval`: every `everyS` (when the palette did not change, the colours
+  move one light along); `smooth`: each light glides through the palette, one colour per `everyS`, steps ≥ 2 s
+  with transition = the gap. `pauseWhenPaused` (default true): nothing is sent while the source's player is
+  `paused`. Without a palette (unknown source, no picture yet) the run waits.
 
 ## Driver notes
 - User drivers (docs/DRIVERS.md) load from `$HUEY_DRIVERS` (default `/config/drivers`, the add-on config folder)

@@ -30,7 +30,16 @@ server/ — Node 22 + TS (ws, yaml)
   src/protocol.ts — wire types of docs/PROTOCOL.md (type-only; web may import them)
   src/live.ts — live model: internal model → wire rooms/lights/scenes, diffs → patches, structure changes
   src/limiter.ts — per-light rate limiter (one in flight, coalescing, min interval, auto transition)
-  src/effects.ts — effect run registry (engine comes later)
+  src/effects.ts — effect run registry (source of truth: runs, lights, params; restore after restart)
+  src/engine/ — effects engine (docs/PROTOCOL.md → Engine notes):
+    index.ts — scheduler: per-light step timers, native WLED twins, sync, progress/time limits, persist/resume
+    builtins.ts — drift + built-in effect definitions (cadence floors, step maths, WLED twins)
+    gate.ts — global cap for engine commands (≤ 8/s across non-WLED lights, fair round-robin)
+    sources.ts — colour source discovery (generic colour detector, media_player artwork) + palettes, cache
+    palette.ts — PNG/JPEG decode (pngjs, jpeg-js), sampling, k-means palette
+    sync.ts — sync range/maxSat/cap transforms, colour assignment, smooth interpolation
+    colour.ts — rgb/hsv/hsl/kelvin maths, colour parsing, seeded PRNG
+    ha-http.ts — HA HTTP base from the websocket URL, authenticated picture fetch
   src/settings.ts — settings defaults, patch validation/merge
   src/ingress.ts — production guard: only the Supervisor ingress proxy (+ loopback)
   src/colour.ts — hs/kelvin → hex helpers
@@ -50,6 +59,8 @@ server/ — Node 22 + TS (ws, yaml)
           user-drivers-app.test.ts (example drivers end to end; temp files under .dev-data/test-tmp)
           app.test.ts end to end against the fake HA; wled.test.ts (WLED driver vs the fake WLED) and
           wled-app.test.ts (WLED strips end to end)
+          engine.test.ts (engine on a fake clock: effects, strips, sync, interplay, cap, resume) and
+          engine-app.test.ts (artwork sync, native twins, interplay and resume end to end)
 
 web/ — Vite + TS, no framework (base './' for ingress)
   index.html — the app shell: header, selection + options rows, wheel, rooms, sheets (scenes, bulbs, effects, save), ⋯ menu
@@ -84,7 +95,10 @@ test/fake-ha/ — fake Home Assistant for dev and tests
                   registries; failService hook for tests)
   src/wled.ts — fake WLED JSON API (/json/state, /json/info, /json/eff, /json/pal, /upload + uploaded files;
                 options: firmware version, segments, palette list, white; `down` = unreachable)
-  src/main.ts — standalone runner for npm run dev
+  fixture.ts/server.ts option `sources`: a palette sensor + a media player with artwork
+                (HTTP /api/media_player_proxy/<id> with the token, setPicture, media_play/pause services)
+  src/picture.ts — test artwork (colour bands as PNG/JPEG) served by the fake HA's media player proxy
+  src/main.ts — standalone runner for npm run dev (FAKE_HA_SOURCES=1 adds the colour sources)
   test/ — vitest: scenes, events, fake WLED
 
 test/ui/ — Playwright UI tests vs the dev stack (run: pw-node --test test/ui/ui.test.mjs)

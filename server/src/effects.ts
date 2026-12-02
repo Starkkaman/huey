@@ -1,5 +1,5 @@
-// Effect runs (registry only). The engine that animates them comes in a later task; for now runs are kept,
-// listed and edited, and a light belongs to at most one run.
+// Effect runs: the registry is the source of truth for what runs where (a light belongs to at most one run).
+// The engine (engine/index.ts) animates the runs and follows the 'change' events.
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { EffectParams, EffectState } from './protocol.js';
@@ -19,10 +19,18 @@ export class EffectRegistry extends EventEmitter {
   start(effect: string, lightIds: string[], params: EffectParams = {}): EffectState {
     const ids = [...new Set(lightIds)];
     this.removeLights(ids, false);
-    const run: EffectState = { runId: randomUUID(), effect, lightIds: ids, params: { ...params } };
+    const run: EffectState = { runId: randomUUID(), effect, lightIds: ids, params: { ...params }, ...(effect === 'native' ? { native: true } : {}) };
     this.runs.set(run.runId, run);
     this.changed();
-    return run;
+    return structuredClone(run);
+  }
+
+  /** Put back a run saved before a restart (same runId); its lights leave other runs. */
+  restore(run: EffectState): void {
+    const ids = [...new Set(run.lightIds)];
+    this.removeLights(ids, false);
+    this.runs.set(run.runId, { ...structuredClone(run), lightIds: ids });
+    this.changed();
   }
 
   stop(runId: string): boolean {

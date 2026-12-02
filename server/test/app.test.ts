@@ -207,9 +207,8 @@ describe('Huey server against the fake HA', () => {
     expect((await c.req({ type: 'effectStop', runId })).ok).toBe(true);
     await until(() => c.of('effects').at(-1)?.effects.length === 0);
     expect(await c.req({ type: 'effectStop', runId })).toMatchObject({ ok: false, error: 'unknown runId' });
-    // Effects don't run yet: nothing but the direct set reached HA.
-    await sleep(50);
-    expect(fake.calls.map((x) => x.target.entity_id)).toEqual(['light.kitchen_pendant_left']);
+    // The engine animated both lights until the direct set; the set is the left light's last command.
+    await until(() => fake.calls.filter((x) => x.target.entity_id === 'light.kitchen_pendant_left').at(-1)?.service_data.brightness_pct === 30);
   });
 
   it('turns a failed call into a toast and keeps going', async () => {

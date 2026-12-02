@@ -10,10 +10,12 @@ export interface StoreData {
   settings: Settings;
   /** Last strip gradient per light id (from `stops`). */
   stops: Record<string, Hs[]>;
+  /** Running effects (engine/index.ts PersistedRun), resumed after a restart; validated by the engine. */
+  effects: unknown[];
 }
 
 function defaults(): StoreData {
-  return { version: 1, settings: defaultSettings(), stops: {} };
+  return { version: 1, settings: defaultSettings(), stops: {}, effects: [] };
 }
 
 export function dataDir(): string {
@@ -51,7 +53,7 @@ export class Store {
     const settings = loadSettings(raw.settings);
     // Scaffold files kept wizardDone at the top level.
     if (raw.wizardDone === true) settings.wizardDone = true;
-    this.data = { version: 1, settings, stops: loadStops(raw.stops) };
+    this.data = { version: 1, settings, stops: loadStops(raw.stops), effects: Array.isArray(raw.effects) ? raw.effects : [] };
     return this.data;
   }
 
