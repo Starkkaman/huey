@@ -98,7 +98,9 @@ function lights(body: HTMLElement) {
       <button class="swb" role="switch" aria-checked="${n === ls.length}" aria-label="Include every light in ${esc(r.name)}"><span class="sw"></span></button></div>`;
     sec.querySelector('.nm')!.textContent = r.name;
     sec.querySelector<HTMLElement>('.wzr-t')!.onclick = () => { if (open) collapsed.add(r.id); else collapsed.delete(r.id); render(); };
-    sec.querySelector<HTMLElement>('.swb')!.onclick = () => setHidden(ls.map((l) => l.id), n === ls.length);
+    const swb = sec.querySelector<HTMLElement>('.swb')!;
+    // Read the switch's own state and flip it now: a second tap before the server's settings broadcast must undo the first.
+    swb.onclick = () => { const on = swb.getAttribute('aria-checked') === 'true'; swb.setAttribute('aria-checked', String(!on)); setHidden(ls.map((l) => l.id), on); };
     if (open) {
       const list = el('div', 'wzr-ls');
       for (const l of ls) {
