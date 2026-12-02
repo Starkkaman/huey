@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.vite/
+coverage/
+*.log
+.env
+# Private design reference (contains a real house): local only, never committed
+docs/design/
