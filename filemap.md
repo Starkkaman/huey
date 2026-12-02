@@ -1,7 +1,51 @@
 # filemap
 
 CLAUDE.md — agent rules (short)
+README.md — project stub + dev commands
+LICENSE — MIT
 docs/SPEC.md — what Huey is and how it works
 docs/PLAN.md — task list and status
 docs/design/ — LOCAL ONLY (git-ignored) approved prototype + screenshots of a real house
-.gitignore — ignores build output and docs/design/
+.gitignore — ignores build output, .dev-data/ and docs/design/
+.dockerignore — Docker build context (repo root) filter
+package.json — npm workspaces (server, web, test/fake-ha) + root scripts (dev, test, lint, build)
+tsconfig.base.json — shared TS options
+eslint.config.js — flat config (typescript-eslint)
+vitest.config.ts — unit tests: server/test, test/fake-ha/test
+repository.yaml — HA add-on repository manifest
+.github/workflows/ci.yml — lint, type-check, test, build, privacy check
+
+huey/ — the Supervisor add-on
+  config.yaml — add-on manifest (ingress 8099, panel, options/schema, GHCR image)
+  build.yaml — base image per arch
+  Dockerfile — build context = repo root; builds server + web, runs run.sh
+  run.sh — reads /data/options.json, starts node server/dist/index.js
+  DOCS.md, CHANGELOG.md, translations/en.yaml — add-on store texts
+  icon.png, logo.png — generated colour wheel (tools/make-icons.mjs)
+
+server/ — Node 22 + TS (ws, yaml)
+  src/index.ts — entry: env (HUEY_HA_URL/HUEY_HA_TOKEN or Supervisor), starts the app
+  src/app.ts — HTTP static server for web/dist + browser websocket /api/ws (model push)
+  src/ha.ts — HA websocket client (auth, reconnect, commands, subscribeEvents/subscribeEntities, callService, registries)
+  src/ha-types.ts — HA reply shapes (type-only, shared with web)
+  src/model.ts — registries + states → rooms and lights (capabilities, groups, WLED host)
+  src/store.ts — JSON store at $HUEY_DATA/huey.json (default /data)
+  src/log.ts — levelled logger (HUEY_LOG_LEVEL)
+  test/ — vitest: model, HA client vs fake HA, store
+
+web/ — Vite + TS, no framework (base './' for ingress)
+  index.html, src/main.ts — placeholder: connects to api/ws, lists rooms and lights
+  src/types.ts — wire types (re-exported from server/src/model.ts)
+  src/style.css — placeholder styles, day/night tokens via data-mode
+  vite.config.ts — dev proxy /api → server
+
+test/fake-ha/ — fake Home Assistant for dev and tests
+  src/fixture.ts — invented "Demo House" (areas, devices, entities, config entries, states, scenes, sun)
+  src/server.ts — fake HA websocket (auth, get_states, subscribe_events, call_service, registries)
+  src/wled.ts — fake WLED JSON API (/json/state, /json/info, /json/eff, /json/pal)
+  src/main.ts — standalone runner for npm run dev
+  test/ — vitest: scenes, events, fake WLED
+
+tools/dev.mjs — npm run dev: fake HA + server (tsx watch) + Vite
+tools/privacy-check.sh — denylist + generic pattern scan of tree and git history
+tools/make-icons.mjs — regenerates huey/icon.png and huey/logo.png

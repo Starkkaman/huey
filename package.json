@@ -1,0 +1,28 @@
+{
+  "name": "huey-monorepo",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "workspaces": ["server", "web", "test/fake-ha"],
+  "scripts": {
+    "dev": "node tools/dev.mjs",
+    "build": "npm run build -w server && npm run build -w web",
+    "typecheck": "tsc -p server --noEmit && tsc -p server/test && tsc -p web && tsc -p test/fake-ha",
+    "lint": "eslint . && npm run typecheck",
+    "test": "vitest run",
+    "privacy": "tools/privacy-check.sh"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "@types/node": "^22.0.0",
+    "@types/ws": "^8.5.0",
+    "eslint": "^9.0.0",
+    "globals": "^15.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.6.0",
+    "typescript-eslint": "^8.0.0",
+    "vite": "^6.0.0",
+    "vitest": "^3.0.0"
+  }
+}

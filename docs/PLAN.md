@@ -2,7 +2,7 @@
 
 Tiers per crew-flow. Each task: brief, tier, depends on, verify. Status: todo / doing / done.
 
-1. **Scaffold** (medium) — status: todo
+1. **Scaffold** (medium) — status: done
    Repo layout: `huey/` add-on folder (config.yaml, Dockerfile, run script, DOCS.md, CHANGELOG.md, icon/logo
    placeholders, translations/en.yaml), `repository.yaml`, `server/` (TS, Node 22, ws), `web/` (Vite + TS),
    `test/fake-ha/` (fake HA websocket server with a Demo House fixture: areas, ~14 lights incl. a WLED strip with a
@@ -34,3 +34,4 @@ Tiers per crew-flow. Each task: brief, tier, depends on, verify. Status: todo / 
    icon/logo. Privacy check in CI. Verify: local docker build for amd64; CI green on push.
 9. **Install on the owner's HA + real-light test** (orchestrator, owner's OK given) — depends 8
    Add repo to the add-on store (the owner may need to click if blocked), install, run wizard, low-risk checks.
+   Real-light tests are limited to ONE room the owner names (kept outside the repo); never touch other lights.

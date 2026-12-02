@@ -1,0 +1,12 @@
+{
+  "name": "@huey/fake-ha",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
