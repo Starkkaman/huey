@@ -17,7 +17,6 @@ homeassistant_api: true
 hassio_api: false
 map:
   - addon_config:rw
-watchdog: http://[HOST]:[PORT:8099]/api/health
 options:
   log_level: info
 schema:
