@@ -1,13 +1,21 @@
-// HTTP server: serves the built web app and the browser websocket at /api/ws.
+// HTTP server: serves the built web app and the browser websocket at /api/ws; wires HA → live model → hub,
+// and hub intents → rate limiter → drivers → HA.
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { HaClient, type HaState } from './ha.js';
+import { builtinRegistry, type DriverContext, type DriverRegistry } from './drivers/index.js';
+import { EffectRegistry } from './effects.js';
+import { HaClient } from './ha.js';
+import { Hub } from './hub.js';
+import { requestAllowed } from './ingress.js';
+import { RateLimiter, systemClock, type Clock } from './limiter.js';
+import { Live } from './live.js';
 import { log } from './log.js';
-import { buildModel, type Model, type RegistrySnapshot } from './model.js';
+import type { RegistrySnapshot } from './model.js';
+import { DEFAULT_MIN_INTERVAL_MS } from './settings.js';
 import { Store } from './store.js';
 
 export interface AppOptions {
@@ -17,14 +25,25 @@ export interface AppOptions {
   haToken: string;
   webDir: string;
   dataDir?: string;
+  /** Allow any client (development). Otherwise only the Supervisor ingress proxy and loopback. */
+  dev?: boolean;
+  clock?: Clock;
+  /** Custom driver registry (defaults to the built-ins). */
+  drivers?: DriverRegistry;
 }
 
 export interface App {
   port: number;
   ha: HaClient;
-  model(): Model | null;
+  live: Live;
+  store: Store;
+  limiter: RateLimiter;
+  effects: EffectRegistry;
+  drivers: DriverRegistry;
   close(): Promise<void>;
 }
+
+const REGISTRY_EVENTS = ['area_registry_updated', 'device_registry_updated', 'entity_registry_updated'];
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -72,31 +91,47 @@ async function serveStatic(webDir: string, req: http.IncomingMessage, res: http.
 }
 
 export async function startApp(opts: AppOptions): Promise<App> {
+  const clock = opts.clock ?? systemClock;
+  const dev = opts.dev ?? false;
   const store = new Store(opts.dataDir);
   await store.load();
 
   const ha = new HaClient({ url: opts.haUrl, token: opts.haToken });
-  let registry: RegistrySnapshot | null = null;
-  let states = new Map<string, HaState>();
-  let model: Model | null = null;
-  const browsers = new Set<WebSocket>();
+  const drivers = opts.drivers ?? builtinRegistry();
+  const effects = new EffectRegistry();
 
-  const broadcast = () => {
-    if (!model) return;
-    const msg = JSON.stringify({ type: 'model', model });
-    for (const b of browsers) b.send(msg);
+  // ctx, live, limiter and hub refer to each other only inside callbacks, so declaration order is free.
+  const ctx: DriverContext = {
+    light: (id) => live.modelLight(id),
+    callService: (domain, service, data, target) => ha.callService(domain, service, data, target),
+    driverFor: (id) => live.driverFor(id),
+    fetch: (...a) => fetch(...a),
+    log,
   };
-  let pushTimer: NodeJS.Timeout | null = null;
-  const rebuild = () => {
-    if (!registry) return;
-    model = buildModel(registry, states);
-    if (!pushTimer)
-      pushTimer = setTimeout(() => {
-        pushTimer = null;
-        broadcast();
-      }, 50);
-  };
+  const live: Live = new Live({ drivers, ctx: () => ctx, settings: () => store.data.settings, stops: () => store.data.stops });
 
+  const intervalFor = (lightId: string) => {
+    const rl = store.data.settings.rateLimits;
+    const driver = live.driverFor(lightId);
+    return rl.lights[lightId] ?? (driver ? rl.drivers[driver.id] : undefined) ?? driver?.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS;
+  };
+  const limiter = new RateLimiter({
+    clock,
+    intervalFor,
+    send: async (cmd) => {
+      const driver = live.driverFor(cmd.lightId);
+      if (!driver) throw new Error('no driver for this light');
+      await driver.apply(cmd, ctx);
+    },
+    onError: (cmd, err) => {
+      const name = live.light(cmd.lightId)?.name ?? cmd.lightId;
+      log.warn(`command for ${cmd.lightId} failed: ${err.message}`);
+      hub.toast(`${name}: ${err.message}`);
+    },
+  });
+  const hub: Hub = new Hub({ live, limiter, effects, store, clock, callService: (d, s, data, target) => ha.callService(d, s, data, target) });
+
+  let registryTimer: NodeJS.Timeout | null = null;
   const loadRegistry = async () => {
     const [areas, devices, entities, configEntries] = await Promise.all([
       ha.listAreas(),
@@ -104,8 +139,15 @@ export async function startApp(opts: AppOptions): Promise<App> {
       ha.listEntities(),
       ha.listConfigEntries(),
     ]);
-    registry = { areas, devices, entities, configEntries };
-    rebuild();
+    const reg: RegistrySnapshot = { areas, devices, entities, configEntries };
+    live.setRegistry(reg);
+  };
+  const reloadRegistrySoon = () => {
+    if (registryTimer) return;
+    registryTimer = setTimeout(() => {
+      registryTimer = null;
+      void loadRegistry().catch((err: Error) => log.error(`registry reload failed: ${err.message}`));
+    }, 1000);
   };
 
   ha.on('connected', () => {
@@ -116,13 +158,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
   ha.on('auth_invalid', (err: Error) => log.error(`Home Assistant rejected the token: ${err.message}`));
   ha.on('error', (err: Error) => log.debug(`HA socket error: ${err.message}`));
 
-  await ha.subscribeEntities((all, changed) => {
-    states = all;
-    if (changed.some((id) => id.startsWith('light.') || id === 'sun.sun')) rebuild();
-  });
+  await ha.subscribeEntities((all, changed) => live.setStates(all, changed));
+  for (const ev of REGISTRY_EVENTS) await ha.subscribeEvents(ev, reloadRegistrySoon);
 
   const server = http.createServer((req, res) => {
-    if (req.url === '/api/health') {
+    if (!requestAllowed(req, dev)) {
+      res.writeHead(403, { 'content-type': 'text/plain' }).end('forbidden');
+      return;
+    }
+    const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+    if (pathname === '/api/health') {
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, ha: ha.connected }));
       return;
     }
@@ -135,30 +180,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const wss = new WebSocketServer({ noServer: true });
   server.on('upgrade', (req, socket, head) => {
     const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
-    if (!pathname.endsWith('/api/ws')) {
+    if (!requestAllowed(req, dev) || !pathname.endsWith('/api/ws')) {
       socket.destroy();
       return;
     }
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      browsers.add(ws);
-      ws.on('close', () => browsers.delete(ws));
-      ws.send(JSON.stringify({ type: 'hello', version: '0.1.0', ha: ha.connected }));
-      if (model) ws.send(JSON.stringify({ type: 'model', model }));
-      ws.on('message', (raw) => {
-        // Intents arrive in task 2; for now only ping.
-        try {
-          const msg = JSON.parse(String(raw)) as { type?: string };
-          if (msg.type === 'ping') ws.send(JSON.stringify({ type: 'pong' }));
-        } catch {
-          /* ignore malformed */
-        }
-      });
-    });
+    wss.handleUpgrade(req, socket, head, (ws: WebSocket) => hub.attach(ws));
   });
 
   await new Promise<void>((resolve) => server.listen(opts.port, opts.host ?? '0.0.0.0', resolve));
   const port = (server.address() as AddressInfo).port;
-  log.info(`Huey listening on :${port}`);
+  log.info(`Huey listening on :${port}${dev ? ' (dev: all clients allowed)' : ''}`);
 
   // Connect in the background; HA may not be reachable yet.
   void ha.connectWithRetry().catch((err: Error) => log.error(`giving up on HA: ${err.message}`));
@@ -166,11 +197,16 @@ export async function startApp(opts: AppOptions): Promise<App> {
   return {
     port,
     ha,
-    model: () => model,
+    live,
+    store,
+    limiter,
+    effects,
+    drivers,
     close: async () => {
-      if (pushTimer) clearTimeout(pushTimer);
+      if (registryTimer) clearTimeout(registryTimer);
+      limiter.close();
+      hub.close();
       ha.close();
-      for (const b of browsers) b.terminate();
       wss.close();
       await new Promise<void>((resolve) => {
         server.closeAllConnections();

@@ -25,13 +25,23 @@ huey/ — the Supervisor add-on
 
 server/ — Node 22 + TS (ws, yaml)
   src/index.ts — entry: env (HUEY_HA_URL/HUEY_HA_TOKEN or Supervisor), starts the app
-  src/app.ts — HTTP static server for web/dist + browser websocket /api/ws (model push)
+  src/app.ts — HTTP static server for web/dist + /api/ws; wires HA → Live → Hub and Hub → limiter → drivers
+  src/hub.ts — browser protocol: hello/snapshot, batched light patches (≤ 10/s), intents, test blink, toasts
+  src/protocol.ts — wire types of docs/PROTOCOL.md (type-only; web may import them)
+  src/live.ts — live model: internal model → wire rooms/lights/scenes, diffs → patches, structure changes
+  src/limiter.ts — per-light rate limiter (one in flight, coalescing, min interval, auto transition)
+  src/effects.ts — effect run registry (engine comes later)
+  src/settings.ts — settings defaults, patch validation/merge
+  src/ingress.ts — production guard: only the Supervisor ingress proxy (+ loopback)
+  src/colour.ts — hs/kelvin → hex helpers
+  src/drivers/ — driver interface (types.ts), registry (priority order), built-ins ha-light.ts and group.ts
   src/ha.ts — HA websocket client (auth, reconnect, commands, subscribeEvents/subscribeEntities, callService, registries)
   src/ha-types.ts — HA reply shapes (type-only, shared with web)
-  src/model.ts — registries + states → rooms and lights (capabilities, groups, WLED host)
-  src/store.ts — JSON store at $HUEY_DATA/huey.json (default /data)
+  src/model.ts — registries + states → internal rooms, lights, scenes (areas, capabilities, groups, WLED host)
+  src/store.ts — JSON store at $HUEY_DATA/huey.json (default /data): settings + strip stops, atomic writes
   src/log.ts — levelled logger (HUEY_LOG_LEVEL)
-  test/ — vitest: model, HA client vs fake HA, store
+  test/ — vitest: model + live view, drivers, rate limiter (fake-clock.ts), store/settings/ingress, HA client,
+          app.test.ts end to end against the fake HA
 
 web/ — Vite + TS, no framework (base './' for ingress)
   index.html, src/main.ts — placeholder: connects to api/ws, lists rooms and lights
@@ -41,7 +51,8 @@ web/ — Vite + TS, no framework (base './' for ingress)
 
 test/fake-ha/ — fake Home Assistant for dev and tests
   src/fixture.ts — invented "Demo House" (areas, devices, entities, config entries, states, scenes, sun)
-  src/server.ts — fake HA websocket (auth, get_states, subscribe_events, call_service, registries)
+  src/server.ts — fake HA websocket (auth, get_states, subscribe_events, call_service incl. scene.create,
+                  registries; failService hook for tests)
   src/wled.ts — fake WLED JSON API (/json/state, /json/info, /json/eff, /json/pal)
   src/main.ts — standalone runner for npm run dev
   test/ — vitest: scenes, events, fake WLED

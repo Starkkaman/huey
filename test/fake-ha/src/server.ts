@@ -27,6 +27,8 @@ export interface FakeHa {
   house: DemoHouse;
   wled: FakeWled;
   calls: ServiceCall[];
+  /** Test hook: return an error message to make a service call fail (the call is still recorded). */
+  failService: ((call: ServiceCall) => string | null) | null;
   getState(entityId: string): HaState | undefined;
   setState(entityId: string, state: string, attributes?: Record<string, unknown>): void;
   close(): Promise<void>;
@@ -64,6 +66,8 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
   const clients = new Set<Client>();
   const calls: ServiceCall[] = [];
   let ctxCounter = 0;
+  // Filled in once the server listens; handlers only read it later.
+  const fake = { failService: null } as FakeHa;
 
   const broadcastStateChanged = (oldState: HaState | null, newState: HaState) => {
     const event = {
@@ -153,6 +157,30 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
       }
       return null;
     }
+    if (domain === 'scene' && service === 'create') {
+      const sceneId = typeof data.scene_id === 'string' ? data.scene_id : '';
+      if (!/^[a-z0-9_]+$/.test(sceneId)) return 'Invalid scene_id';
+      const snap: DemoHouse['scenes'][string] = {};
+      for (const id of asList(data.snapshot_entities)) {
+        const cur = states.get(id);
+        if (!cur || !id.startsWith('light.')) continue;
+        const a = cur.attributes;
+        snap[id] =
+          cur.state === 'on'
+            ? {
+                state: 'on',
+                attributes: {
+                  ...(typeof a.brightness === 'number' ? { brightness: a.brightness } : {}),
+                  ...(a.color_mode === 'color_temp' ? { color_temp_kelvin: a.color_temp_kelvin } : Array.isArray(a.hs_color) ? { hs_color: a.hs_color } : {}),
+                },
+              }
+            : { state: 'off' };
+      }
+      const entityId = `scene.${sceneId}`;
+      house.scenes[entityId] = snap;
+      setState(entityId, 'unknown', { friendly_name: sceneId, entity_id: Object.keys(snap) });
+      return null;
+    }
     if (domain === 'scene' && service === 'turn_on') {
       for (const sceneId of ids) {
         const scene = house.scenes[sceneId];
@@ -228,7 +256,7 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
           target: (msg.target as Record<string, unknown>) ?? {},
         };
         calls.push(call);
-        const err = handleService(call);
+        const err = fake.failService?.(call) ?? handleService(call);
         if (err) return fail('not_found', err);
         return ok({ context: { id: `ctx_call_${calls.length}`, parent_id: null, user_id: null } });
       }
@@ -268,13 +296,13 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
   await new Promise<void>((resolve) => server.listen(opts.port ?? 0, bindHost, resolve));
   const port = (server.address() as AddressInfo).port;
 
-  return {
+  Object.assign(fake, {
     port,
     url: `ws://${bindHost}:${port}/api/websocket`,
     house,
     wled,
     calls,
-    getState: (id) => states.get(id),
+    getState: (id: string) => states.get(id),
     setState,
     close: async () => {
       for (const c of clients) c.ws.terminate();
@@ -285,5 +313,6 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
       });
       await wled.close();
     },
-  };
+  });
+  return fake;
 }

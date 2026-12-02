@@ -1,18 +1,73 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { isAllowedRemote, SUPERVISOR_INGRESS_IP } from '../src/ingress.js';
+import { applySettingsPatch, defaultSettings, loadSettings, SettingsError } from '../src/settings.js';
 import { Store } from '../src/store.js';
 
-it('store round-trips JSON in the data dir', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'huey-store-'));
-  try {
-    const store = new Store(dir);
-    expect((await store.load()).wizardDone).toBe(false);
-    await store.update({ wizardDone: true });
-    expect(JSON.parse(await readFile(path.join(dir, 'huey.json'), 'utf8')).wizardDone).toBe(true);
-    expect((await new Store(dir).load()).wizardDone).toBe(true);
-  } finally {
+describe('Store', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), 'huey-store-'));
+  });
+  afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
-  }
+  });
+
+  it('round-trips settings and stops atomically', async () => {
+    const store = new Store(dir);
+    expect((await store.load()).settings).toEqual(defaultSettings());
+    const settings = applySettingsPatch(store.data.settings, { theme: 'night', wizardDone: true, stripStops: { 'light.tv_strip': 3 } });
+    await Promise.all([store.update({ settings }), store.update({ stops: { 'light.tv_strip': [[0, 1], [90, 0.5]] } })]);
+    const raw = JSON.parse(await readFile(path.join(dir, 'huey.json'), 'utf8'));
+    expect(raw).toMatchObject({ version: 1, settings: { theme: 'night', wizardDone: true }, stops: { 'light.tv_strip': [[0, 1], [90, 0.5]] } });
+    expect(await readdir(dir)).toEqual(['huey.json']); // no temp files left
+    const again = await new Store(dir).load();
+    expect(again.settings).toMatchObject({ theme: 'night', wizardDone: true, stripStops: { 'light.tv_strip': 3 } });
+  });
+
+  it('reads scaffold files and drops invalid stored values', async () => {
+    await writeFile(path.join(dir, 'huey.json'), JSON.stringify({ wizardDone: true, settings: { theme: 'purple', glow: false, junk: 1 } }));
+    const data = await new Store(dir).load();
+    expect(data.settings).toMatchObject({ wizardDone: true, theme: 'auto', glow: false });
+    expect(data.settings).not.toHaveProperty('junk');
+  });
+
+  it('starts fresh from a corrupt file', async () => {
+    await writeFile(path.join(dir, 'huey.json'), '{ not json');
+    expect((await new Store(dir).load()).settings).toEqual(defaultSettings());
+  });
+});
+
+describe('settings patches', () => {
+  it('replaces scalars and lists, merges maps, null deletes', () => {
+    let s = applySettingsPatch(defaultSettings(), { lightIcons: { 'light.a': 'lamp', 'light.b': 'spot' }, hiddenLights: ['light.c'] });
+    s = applySettingsPatch(s, { lightIcons: { 'light.a': null }, hiddenLights: [], rateLimits: { drivers: { 'ha-light': 5 }, lights: { 'light.a': 99999 } } });
+    expect(s.lightIcons).toEqual({ 'light.b': 'spot' });
+    expect(s.hiddenLights).toEqual([]);
+    expect(s.rateLimits).toEqual({ drivers: { 'ha-light': 50 }, lights: { 'light.a': 10000 } }); // clamped
+  });
+
+  it('rejects unknown keys and bad values without changing the base', () => {
+    const base = defaultSettings();
+    expect(() => applySettingsPatch(base, { nope: 1 })).toThrow(SettingsError);
+    expect(() => applySettingsPatch(base, { theme: 'dark' })).toThrow(SettingsError);
+    expect(() => applySettingsPatch(base, { stripStops: { 'light.a': 6 } })).toThrow(SettingsError);
+    expect(() => applySettingsPatch(base, { palettes: [{ name: 'x', colours: ['red'] }] })).toThrow(SettingsError);
+    expect(applySettingsPatch(base, { palettes: [{ name: 'Warm', colours: ['#ff8800', '#AA2200'] }] }).palettes).toHaveLength(1);
+    expect(base).toEqual(defaultSettings());
+    expect(loadSettings('garbage')).toEqual(defaultSettings());
+  });
+});
+
+describe('ingress guard', () => {
+  it('allows only the Supervisor ingress proxy and loopback in production', () => {
+    expect(isAllowedRemote(SUPERVISOR_INGRESS_IP, false)).toBe(true);
+    expect(isAllowedRemote(`::ffff:${SUPERVISOR_INGRESS_IP}`, false)).toBe(true);
+    expect(isAllowedRemote('127.0.0.1', false)).toBe(true);
+    expect(isAllowedRemote('203.0.113.7', false)).toBe(false);
+    expect(isAllowedRemote(undefined, false)).toBe(false);
+    expect(isAllowedRemote('203.0.113.7', true)).toBe(true);
+  });
 });

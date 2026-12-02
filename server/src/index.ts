@@ -17,6 +17,9 @@ const app = await startApp({
   // server/dist/index.js (or server/src/index.ts in dev) → web/dist
   webDir: process.env.HUEY_WEB_DIR ?? fileURLToPath(new URL('../../web/dist', import.meta.url)),
   dataDir: dataDir(),
+  // Production (add-on, SUPERVISOR_TOKEN set): only the Supervisor ingress proxy may connect.
+  // Development (no Supervisor, or HUEY_DEV=1): anyone.
+  dev: process.env.HUEY_DEV === '1' || !process.env.SUPERVISOR_TOKEN,
 });
 
 const stop = () => {

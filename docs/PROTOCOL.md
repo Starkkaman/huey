@@ -48,3 +48,40 @@ type EffectState = { runId: string; effect: string; lightIds: string[]; params: 
 Notes: the client predicts locally during drags; server state arriving via `lights` wins after 1.5 s of no input on
 that light. A light controlled by a running effect leaves the effect when the client sends a direct `set`/`setMany`
 for it (server side does the removal).
+
+## Server notes
+How the server (task 2) implements this contract. Wire types live in `server/src/protocol.ts` (type-only; the web
+app may `import type` them).
+- `result` for `effectStart` also carries `runId`. `ping` (with `id`) gets a plain `result`.
+- `lights` patches: a field that went away (e.g. `hs` after the light switched to white) is sent as `null`.
+- A fresh `snapshot` can arrive at any time (lights added or removed, rooms or scenes changed, day ⇄ night, room
+  order or hidden rooms changed in settings). Clients replace their whole state with it.
+- Off lights keep their last known `brightness`, `mode`, `hs`/`kelvin` with `on: false`. `hs` is sent in colour mode,
+  `kelvin` in white mode (HA `color_mode: color_temp`); brightness-only lights are `mode: "white"` without kelvin.
+- `kind: "strip"` only when the light's driver declares `caps.maxStops` (no built-in driver does yet, WLED comes
+  in task 3); on/off-only lights are `kind: "onoff"`, `mode: "onoff"`, `brightness: 1`.
+- `icon` is `settings.lightIcons[id]` or a guess from the name: lamp, floor, ceiling, sconce, bedside, spot, strip,
+  bulb. Hidden lights are still in the snapshot; clients filter with `settings.hiddenLights`.
+- `Scene.colours` are computed when a snapshot is built (not patched live). `sources` is `[]` until the engine task.
+- `set` needs at least one of `hs` / `kelvin` / `brightness`; `hs` wins over `kelvin`. Any unknown light id rejects
+  the whole message (`ok: false`, nothing sent). Values are clamped (sat 0..1, brightness 0..1, kelvin to the
+  light's range).
+- `stops` on a light that is not a strip is stored and answered `ok: false`,
+  `error: "stored; gradients are not supported yet for this light"`. Stops in `setMany` items are stored the same way.
+- Leaving effect runs: `set`, `setMany`, `stops`, `power` with `on: false`, and `scene` (for the scene's lights) take
+  the lights out of their runs; `effectStart` moves lights out of any other run. A run left without lights stops.
+  Effects are kept and broadcast but do not animate yet (engine task).
+- `test`: on at full brightness (transition 0) for 0.4 s, then the previous state is restored; the `result` comes
+  after the restore is queued.
+- `sceneSave`: `scene.create` with `scene_id` = slug of the name and `snapshot_entities` = `lightIds` (default: all
+  lights except groups).
+- `settings` `{ patch }`: scalars and lists replace; maps (`lightIcons`, `stripStops`, `rateLimits.drivers`,
+  `rateLimits.lights`) merge per key and a `null` value removes a key. Unknown keys or bad values → `ok: false`,
+  nothing changes. Settings shape: `theme`, `glow`, `icons`, `lightIcons`, `hiddenLights`, `roomOrder`,
+  `hiddenRooms`, `rateLimits { drivers, lights }` (ms, clamped 50..10000), `wizardDone`, `stripStops` (1..5),
+  `palettes` (`{ name, colours: "#rrggbb"[] }[]`). `wizardDone {}` sets `settings.wizardDone`; both answer with a
+  `settings` broadcast.
+- Rate limits: one command in flight per light, coalesced to the latest wanted state, min interval per light =
+  `rateLimits.lights[id]` ?? `rateLimits.drivers[driver]` ?? driver default (400 ms). Commands without a transition
+  get one of about the interval. Failed calls become an error `toast` (same text at most once per 5 s).
+- In the add-on, HTTP and `/api/ws` only accept the Supervisor ingress proxy (and loopback); others get 403.
