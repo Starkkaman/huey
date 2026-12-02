@@ -1,0 +1,51 @@
+// Starts the dev stack for UI tests on its own ports: fake HA (+ fake WLED) → Huey server → Vite.
+// Usage: const stack = await startStack(); ... await stack.stop();  (or `node test/ui/stack.mjs` to keep it running)
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const bin = (name) => path.join(root, 'node_modules', '.bin', name);
+
+export async function startStack({ base = 18000, log = false } = {}) {
+  const data = mkdtempSync(path.join(tmpdir(), 'huey-ui-'));
+  const ports = { ha: base + 124, wled: base + 125, server: base + 99, vite: base + 173 };
+  const env = {
+    ...process.env,
+    FAKE_HA_PORT: String(ports.ha), FAKE_WLED_PORT: String(ports.wled), FAKE_HA_TOKEN: 'ui-token',
+    HUEY_HA_URL: `ws://127.0.0.1:${ports.ha}/api/websocket`, HUEY_HA_TOKEN: 'ui-token',
+    HUEY_PORT: String(ports.server), HUEY_VITE_PORT: String(ports.vite), HUEY_DATA: data, HUEY_LOG_LEVEL: 'warn',
+  };
+  const procs = [
+    spawn(bin('tsx'), ['test/fake-ha/src/main.ts'], { cwd: root, env }),
+    spawn(bin('tsx'), ['server/src/index.ts'], { cwd: root, env }),
+    spawn(bin('vite'), ['--strictPort', '--host', '127.0.0.1', '--port', String(ports.vite)], { cwd: path.join(root, 'web'), env }),
+  ];
+  for (const p of procs) {
+    p.stdout.setEncoding('utf8'); p.stderr.setEncoding('utf8');
+    if (log) { p.stdout.on('data', (d) => process.stdout.write(d)); p.stderr.on('data', (d) => process.stderr.write(d)); }
+  }
+  const url = `http://127.0.0.1:${ports.vite}/`;
+  const t0 = Date.now();
+  for (;;) {
+    try { if ((await fetch(url)).ok) break; } catch { /* not up yet */ }
+    if (Date.now() - t0 > 30000) { for (const p of procs) p.kill('SIGTERM'); throw new Error('dev stack did not start'); }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return {
+    url, ports,
+    async stop() {
+      for (const p of procs) if (p.exitCode === null) p.kill('SIGTERM');
+      await new Promise((r) => setTimeout(r, 300));
+      rmSync(data, { recursive: true, force: true });
+    },
+  };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const s = await startStack({ log: true });
+  console.log('UI stack on', s.url);
+  process.on('SIGINT', () => void s.stop().then(() => process.exit(0)));
+}

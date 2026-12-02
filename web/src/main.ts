@@ -1,73 +1,79 @@
-// Placeholder client: connects to the Huey server and lists rooms and lights.
-import type { Light, Model, ServerMessage } from './types';
+// Huey web app: wires the modules together, handles server messages, lays out phone vs tablet/kiosk/desktop.
+import { $, toast } from './dom';
+import { I } from './icons';
+import { fxName, initEffects, renderFx } from './effects';
+import { regroup } from './harmony';
+import { initPucks, renderHouseDots, resetLabels, syncPucks } from './pucks';
+import { buildRooms, initRooms, renderBulbs, renderDots, renderRooms, toggleRoom } from './rooms';
+import { clearSel, initRows, nOpen, renderRows, selName } from './rows';
+import { initSettings, renderSettings } from './settings';
+import { initSheets, openSheet, relayoutSheets, renderScenes } from './sheets';
+import { applyPatches, applySnapshot, avail, changed, followLights, isOn, onChange, S, settle, type Group } from './state';
+import { applyTheme, initTheme } from './theme';
+import type { ServerMessage } from './types';
+import { makeWheel } from './wheel';
+import { connect } from './ws';
 
-const statusEl = document.querySelector<HTMLElement>('#status')!;
-const roomsEl = document.querySelector<HTMLElement>('#rooms')!;
+const app = $('#app');
+const isTab = () => app.classList.contains('tab');
+const pickMsg = () => (isTab() ? 'Pick a room on the right first' : 'Pick a room below first');
+const W = makeWheel($('#wheel'));
 
-function wsUrl(): string {
-  // Relative to the page so it works under the HA ingress path.
-  const url = new URL('api/ws', location.href);
-  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  return url.toString();
+function selChanged() { regroup(); renderAll(); renderFx(); }
+function renderAll() {
+  if (!S.ready) return;
+  buildRooms(); syncPucks();
+  renderDots(); renderRooms(); renderBulbs(); renderRows(); renderScenes(); renderHouseDots();
+  const ls = [...S.lights.values()], on = ls.filter((l) => avail(l) && isOn(l)).length;
+  $('#kick').textContent = isTab() ? `${on} on · ${ls.length} lights` : `${on} of ${ls.length} on`;
+  $('#roomsHint').textContent = `${on} on`;
+  W.wrap.classList.toggle('quiet', !S.sel.size);
+  W.hint.innerHTML = `${isTab() ? I.right : I.down}<b>${isTab() ? 'Pick a room on the right' : 'Pick a room below'}</b>`;
+  W.hint.style.setProperty('--hy', Math.round(W.Ri * 0.66) + 'px');
+  $('#fxKick').textContent = selName() ? 'For ' + selName() : 'Nothing picked';
+}
+onChange(() => { followLights(); renderAll(); if ($('#fxSheet').classList.contains('open')) renderFx(); });
+
+function onMessage(m: ServerMessage) {
+  switch (m.type) {
+    case 'hello': if (m.settings) S.settings = m.settings; S.wizardDone = m.wizardDone ?? true; break;
+    case 'snapshot': applySnapshot(m); applyTheme(); regroup(); layout(); break;
+    case 'lights': applyPatches(m.lights); changed(); break;
+    case 'effects': S.effects = m.effects; renderFx(); changed(); break;
+    case 'settings': S.settings = m.settings; break;
+    case 'toast': toast(m.text, m.kind); break;
+    case 'result': if (!m.ok && m.error) toast(m.error, 'error'); break;
+  }
 }
 
-function swatch(l: Light): string {
-  if (!l.available) return 'transparent';
-  if (!l.on) return '#555';
-  if (l.hs) return `hsl(${l.hs[0]} ${l.hs[1]}% 55%)`;
-  if (l.kelvin) return l.kelvin < 3500 ? '#ffd9a0' : '#f4f1ff';
-  return '#ffe9b0';
+/* layout: phone first; tablets, kiosks and desktops get the two-column view */
+function layout() {
+  const w = innerWidth, h = innerHeight, tab = w >= 900 && h >= 560;
+  for (const e of [app, document.body]) { e.classList.toggle('tab', tab); e.classList.toggle('phone', !tab); }
+  const scenes = $('#scenes'), slot = $(tab ? '#scenesCard' : '#scenesSlotP');
+  if (scenes.parentNode !== slot) slot.append(scenes);
+  nOpen(false);
+  if (tab) { const st = $('#stage'); W.size(Math.min(st.clientWidth - 8, st.clientHeight - 8, 640)); } else W.size(Math.min(w - 8, 440));
+  relayoutSheets(); resetLabels(); renderAll(); renderFx();
 }
 
-function render(model: Model) {
-  const byId = new Map(model.lights.map((l) => [l.id, l]));
-  roomsEl.replaceChildren(
-    ...model.rooms.map((room) => {
-      const section = document.createElement('section');
-      section.className = 'room';
-      section.dataset.room = room.id;
-      const h = document.createElement('h2');
-      h.textContent = room.name;
-      const ul = document.createElement('ul');
-      for (const id of room.lights) {
-        const l = byId.get(id);
-        if (!l) continue;
-        const li = document.createElement('li');
-        li.dataset.light = l.id;
-        const dot = document.createElement('span');
-        dot.className = 'dot';
-        dot.style.background = swatch(l);
-        const name = document.createElement('span');
-        name.textContent = l.name;
-        const meta = document.createElement('span');
-        meta.className = 'meta';
-        meta.textContent = !l.available ? 'unavailable' : `${l.kind}${l.on ? ' · on' : ' · off'}`;
-        li.append(dot, name, meta);
-        ul.append(li);
-      }
-      section.append(h, ul);
-      return section;
-    }),
-  );
-  statusEl.textContent = `${model.lights.length} lights in ${model.rooms.length} rooms`;
-}
-
-function connect(delay = 1000) {
-  const ws = new WebSocket(wsUrl());
-  ws.addEventListener('open', () => {
-    statusEl.textContent = 'Connected, waiting for Home Assistant…';
-  });
-  ws.addEventListener('message', (ev) => {
-    const msg = JSON.parse(String(ev.data)) as ServerMessage;
-    if (msg.type === 'model') render(msg.model);
-    if (msg.type === 'model' && msg.model.sun) {
-      document.documentElement.dataset.mode = msg.model.sun.state === 'below_horizon' ? 'night' : 'day';
-    }
-  });
-  ws.addEventListener('close', () => {
-    statusEl.textContent = 'Disconnected, retrying…';
-    setTimeout(() => connect(Math.min(delay * 2, 15000)), delay);
-  });
-}
-
-connect();
+initTheme(() => { W.draw(); W.invalidate(); renderSettings(); });
+initSettings(() => { W.draw(); W.invalidate(); });
+initSheets({ isTab, renderFx });
+initRooms({ selChanged, openSheet, fxName });
+initRows({ selChanged, renderAll, pickMsg, isTab, fxName });
+initEffects({ isTab, selName, renderAll });
+initPucks(W, {
+  renderAll, renderFx, clearSel, pickMsg, fxName,
+  tapOut(g: Group) {
+    if (g.kind === 'room') [...S.sel].filter((id) => S.lights.get(id)?.roomId === g.key.slice(5) && S.lights.get(id)?.kind !== 'strip').forEach((id) => S.sel.delete(id));
+    else g.ids.forEach((id) => S.sel.delete(id));
+    selChanged();
+  },
+  pickRoom: (rid) => toggleRoom(rid, document.querySelector<HTMLElement>(`.rcard[data-room="${CSS.escape(rid)}"]`)),
+});
+addEventListener('resize', layout);
+void document.fonts.ready.then(layout);
+setInterval(() => { if (settle()) changed(); }, 250); // the server's state wins after 1.5 s without input
+layout();
+connect(onMessage);

@@ -1,17 +1,147 @@
 <!doctype html>
-<html lang="en" data-mode="day">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Huey</title>
-    <link rel="stylesheet" href="./src/style.css" />
-  </head>
-  <body>
-    <main id="app">
-      <h1>Huey</h1>
-      <p id="status" class="status">Connecting…</p>
-      <div id="rooms"></div>
-    </main>
-    <script type="module" src="./src/main.ts"></script>
-  </body>
+<html lang="en" data-mode="day" class="glow">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Huey</title>
+<link rel="stylesheet" href="./src/app.css">
+</head>
+<body>
+<div id="app" class="phone">
+  <div class="shell">
+    <header class="hd">
+      <div class="tt"><div class="kick" id="kick">Connecting…</div><h1>Lights</h1></div>
+      <button class="key" id="scenesK" aria-haspopup="dialog">Scenes</button>
+      <button class="key" id="fxK" aria-haspopup="dialog" aria-expanded="false">Effects</button>
+      <button class="iconb ico" id="dotsB" aria-label="More options" aria-haspopup="menu" aria-expanded="false"></button>
+    </header>
+    <div class="body">
+      <!-- two fixed rows at the top: always there, always the same height; they fill in for the selection, so nothing below moves -->
+      <section class="top" id="topRows" aria-label="Selection">
+        <div class="selrow none" id="selRow">
+          <div class="sel-t"><b id="selBig"><span class="sh" id="selHead">Nothing selected</span><span class="sc" id="selCnt"></span></b><span class="kick" id="selSmall"></span></div>
+          <button class="key clr" id="clrB" aria-label="Clear the selection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>Clear</button>
+          <button class="paddle" id="pad" aria-pressed="false" aria-label="Power for the picked lights"><i class="pd-on"><svg viewBox="0 0 24 24"><path d="M12 3v18"/></svg></i><i class="pd-off"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg></i></button>
+        </div>
+        <div class="optrow" id="optRow">
+          <div class="optin" id="optIn">
+            <button class="key nkey" id="nKey" aria-haspopup="true" aria-expanded="false" aria-controls="nPop" hidden>Colours <b id="nVal">3</b><span class="car" aria-hidden="true">▾</span></button>
+            <div class="harm" id="harmBtns" role="group" aria-label="Harmony" hidden></div>
+          </div>
+        </div>
+      </section>
+      <section class="stage" id="stage">
+        <div id="wheel"></div>
+      </section>
+      <div class="rgrid" id="roomGrid" aria-label="Rooms"></div>
+      <div class="cols" id="cols">
+        <div class="col">
+          <section class="card" id="roomsCard"><div class="lblrow rhd"><span class="kick">Rooms</span><span class="kick" id="roomsHint"></span></div>
+            <div id="roomList"></div></section>
+        </div>
+        <div class="col">
+          <section class="card" id="scenesCard"></section>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Scenes block: in the Scenes sheet on phones, in a card on tablets -->
+<div hidden>
+  <div id="scenes" class="blk">
+    <div class="lblrow"><span class="kick">Scenes</span><span class="kick" id="scnHint"></span></div>
+    <div class="scn-grid" id="scnGrid"></div>
+    <button class="key dashed" id="saveB"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/></svg>Save the house as a scene</button>
+  </div>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<section class="sheet" id="scenesSheet" role="dialog" aria-label="Scenes">
+  <div class="sh-grab"></div>
+  <div class="sh-hd"><div class="t"><div class="kick">Home Assistant scenes</div><h2>Scenes</h2></div><button class="iconb ico sh-x" aria-label="Close"></button></div>
+  <div class="sh-body"><div id="scenesSlotP"></div></div>
+</section>
+<section class="sheet fx" id="fxSheet" role="dialog" aria-label="Effects">
+  <div class="sh-grab"></div>
+  <div class="sh-hd"><div class="t"><div class="kick" id="fxKick">Nothing picked</div><h2>Effects</h2></div><button class="iconb ico sh-x" aria-label="Close"></button></div>
+  <div class="fxtabs seg" id="fxTabs" role="tablist" aria-label="Effects for" hidden><button role="tab" id="tabL" data-t="lights" aria-controls="pLights">Lights</button><button role="tab" id="tabS" data-t="strip" aria-controls="pStrip">Strip</button></div>
+  <div class="sh-body">
+   <div id="pLights" role="tabpanel" aria-labelledby="tabL">
+    <section class="fxs" id="sDrift">
+      <button class="mo" id="driftT" aria-pressed="false"><span class="ic ico"></span><span class="tx"><b>Drift</b><span class="sub" id="driftS">Colours wander slowly round the wheel</span></span><span class="sw"></span></button>
+      <div class="mo-sub" id="driftSub">
+        <label class="sl"><span class="lblrow"><span class="kick">Cycle length</span><span class="v" id="lapV"></span></span><input type="range" class="rng" id="lapR" min="0" max="100" step="1" aria-label="Cycle length"></label>
+        <div class="kick lab2">Spread</div>
+        <div class="seg sm wrap" id="spreadSeg" role="group" aria-label="Spread"><button data-v="together" aria-pressed="true">Together</button><button data-v="stagger" aria-pressed="false">Staggered across rooms</button></div>
+      </div>
+    </section>
+    <section class="fxs" id="sSync">
+      <button class="mo" id="syncT" aria-pressed="false"><span class="ic ico"></span><span class="tx"><b id="syncB">Colour sync</b><span class="sub" id="syncS">Rooms take their colours from a source</span></span><span class="sw"></span></button>
+      <div class="src kick" id="syncSrcK"></div>
+      <div class="mo-sub" id="syncSub">
+        <div class="kick lab2">Source</div>
+        <div class="chips" id="syncSrc" role="group" aria-label="Colour source"></div>
+        <div class="kick lab2">Rooms that follow</div>
+        <div class="chips" id="syncRooms" role="group" aria-label="Rooms that follow"></div>
+        <div class="kick lab2">Colour range</div>
+        <div class="seg sm" id="rangeSeg" role="group" aria-label="Colour range"><button data-v="true" aria-pressed="false">True colours</button><button data-v="soft" aria-pressed="true">Softened</button><button data-v="pastel" aria-pressed="false">Pastel</button></div>
+        <label class="sl"><span class="lblrow"><span class="kick">Max saturation</span><span class="v" id="satV"></span></span><input type="range" class="rng" id="satR" min="20" max="100" step="5" aria-label="Max saturation"></label>
+        <label class="sl"><span class="lblrow"><span class="kick">Keep it dim</span><span class="v" id="capV"></span></span><input type="range" class="rng" id="capR" min="5" max="100" step="5" aria-label="Brightness cap"></label>
+        <div class="kick lab2">Update</div>
+        <div class="seg sm wrap" id="methSeg" role="group" aria-label="Update method"><button data-v="change" aria-pressed="true">On change</button><button data-v="every" aria-pressed="false">Every N seconds</button><button data-v="smooth" aria-pressed="false">Smooth follow</button></div>
+        <label class="sl" id="everyRow"><span class="lblrow"><span class="kick">Interval</span><span class="v" id="everyV"></span></span><input type="range" class="rng" id="everyR" min="2" max="30" step="1" aria-label="Update interval"></label>
+        <label class="sl"><span class="lblrow"><span class="kick">Transition</span><span class="v" id="trV"></span></span><input type="range" class="rng" id="trR" min="0.5" max="5" step="0.5" aria-label="Transition"></label>
+        <button class="mo slim" id="pauseT" aria-pressed="true"><span class="tx"><b>Pause when paused</b><span class="sub">Hold the colours while the source is paused</span></span><span class="sw"></span></button>
+      </div>
+    </section>
+    <section class="fxs" id="sFx">
+      <div class="lblrow"><span class="kick">Built-in effects</span><span class="kick" id="fxHint"></span></div>
+      <div class="fxg" id="fxGrid"></div>
+    </section>
+    <p class="honest">Effects run in the add-on and send gentle updates; Zigbee bulbs can't do fast strobes.</p>
+   </div>
+   <div id="pStrip" role="tabpanel" aria-labelledby="tabS" hidden>
+    <section class="fxs" id="sWled">
+      <div class="lblrow"><span class="kick">Native strip effects</span><span class="kick" id="wHint"></span></div>
+      <p class="wnote"><span class="ico" id="wBolt"></span><span>Runs on the strip itself — fast effects work here</span></p>
+      <div class="kick wfacts" id="wFacts"></div>
+      <div class="wsrch"><span class="ico" id="wSIco"></span><input type="search" id="wSearch" placeholder="Search effects" aria-label="Search the strip's effects" autocomplete="off"></div>
+      <div class="chips wres" id="wRes"></div>
+      <div class="wg" id="wGrid"></div>
+      <div class="fxc-row wrow"><span class="kick fxc-st" id="wSt"></span><button class="key stop" id="wStop">Stop</button></div>
+      <label class="sl"><span class="lblrow"><span class="kick">Speed</span><span class="v" id="wSpV"></span></span><input type="range" class="rng" id="wSpR" min="0" max="255" step="1" aria-label="Strip effect speed"></label>
+      <label class="sl"><span class="lblrow"><span class="kick">Intensity</span><span class="v" id="wInV"></span></span><input type="range" class="rng" id="wInR" min="0" max="255" step="1" aria-label="Strip effect intensity"></label>
+      <div class="kick lab2">Palette</div>
+      <div class="chips" id="wPal" role="group" aria-label="Strip palette"></div>
+    </section>
+   </div>
+  </div>
+</section>
+<section class="sheet" id="bulbSheet" role="dialog" aria-label="Pick lights">
+  <div class="sh-grab"></div>
+  <div class="sh-hd"><div class="t"><div class="kick" id="bulbKick"></div><h2 id="bulbTitle"></h2></div><button class="iconb ico sh-x" aria-label="Close"></button></div>
+  <div class="sh-body"><div class="blist" id="blist"></div></div>
+  <div class="sh-foot"><button class="key" id="bAll">All</button><button class="key" id="bNone">None</button><button class="key go" id="bDone">Done</button></div>
+</section>
+<section class="sheet" id="saveSheet" role="dialog" aria-label="Save the house as a scene">
+  <div class="sh-grab"></div>
+  <div class="sh-hd"><div class="t"><div class="kick">Snapshot of every light</div><h2>Save the house as a scene</h2></div><button class="iconb ico sh-x" aria-label="Close"></button></div>
+  <div class="sh-body"><input id="recN" aria-label="Scene name" maxlength="40"><div class="kick" style="margin-top:14px" id="recK"></div><div class="snapd" id="recSnap"></div></div>
+  <div class="sh-foot"><button class="key" id="recNo">Cancel</button><button class="key go" id="recGo">Save scene</button></div>
+</section>
+<!-- a strip's colour count pops out of the compact Colours key, over the wheel; nothing reflows -->
+<div class="npop" id="nPop" role="group" aria-label="Strip colours" hidden><button data-n="1" aria-label="1 colour, solid">1</button><button data-n="2" aria-label="2 colours">2</button><button data-n="3" aria-label="3 colours">3</button><button data-n="4" aria-label="4 colours">4</button><button data-n="5" aria-label="5 colours">5</button></div>
+<div class="utoast" id="undoT" role="status"><span>Selection cleared</span><span class="ud" aria-hidden="true">·</span><button id="undoB">Undo</button></div>
+<div class="conn" id="conn" role="status" hidden>Connecting…</div>
+<div class="menu" id="menu" role="menu" aria-label="Options">
+  <div class="mi-hd kick">Settings</div>
+  <div class="mi-theme"><span class="kick">Theme</span><div class="seg sm" id="themeSeg" role="group" aria-label="Theme"><button data-t="auto">Auto</button><button data-t="day">Day</button><button data-t="night">Night</button></div></div>
+  <button class="mi" id="glowB" role="menuitemcheckbox" aria-checked="true"><span class="tx"><b>Glow</b><span>Soft light round pucks, bulbs and lit rooms</span></span><span class="sw"></span></button>
+  <button class="mi" id="iconsB" role="menuitemcheckbox" aria-checked="false"><span class="tx"><b>Light icons</b><span>A small fixture drawing on every bulb dot and puck</span></span><span class="sw"></span></button>
+  <hr>
+  <button class="mi" id="setupB" role="menuitem"><span class="tx"><b>Run setup again</b><span>Choose lights, fixtures and take the tour</span></span></button>
+</div>
+<script type="module" src="./src/main.ts"></script>
+</body>
 </html>
