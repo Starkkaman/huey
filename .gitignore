@@ -7,3 +7,4 @@ coverage/
 # Private design reference (contains a real house): local only, never committed
 docs/design/
 .dev-data/
+.claude/
