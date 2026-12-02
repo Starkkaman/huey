@@ -2,8 +2,12 @@
 // - Colour, white, brightness and power go through HA's light.turn_on / turn_off (keeps HA in sync).
 // - Strip gradients and native effects go to the device's JSON API (http://<host>/json/state):
 //   1 stop = solid colour; 2–3 stops = segment colours + the "* Color Gradient" palette (looked up by name);
-//   4–5 stops = custom palette file palette0.json (WLED ≥ 0.14) uploaded to /upload, at most once per
-//   uploadMs, with live 3-stop previews in between. Older firmware falls back to 3 stops with a toast.
+//   4–5 stops = custom palette file palette0.json (WLED ≥ 0.14) uploaded to /upload once the stops have settled
+//   (settleMs without a newer write) and at most once per uploadMs. In between, live previews paint the segment's
+//   LEDs directly ("i", per-LED API, WLED ≥ 0.10; the segment freezes) with the same interpolation as the palette;
+//   the final select unfreezes it (frz: false). Without "i" the preview is the first 3 stops in Color Gradient.
+//   Older firmware falls back to 3 stops with a toast. All state writes to a host go through one queue, so a
+//   preview never lands after the select that follows it.
 //   The custom palette's id comes from /json/palx (WLED 16 lists it from 200 up; 0.14/0.15 use 255 - N, also the
 //   fallback when palx lists none); found after loading a host and after each upload, cached per host.
 // - The "Palette" effect is sent still and spread once over the strip: sx 0, c1 (rotation) 0, o1–o3 off and ix
@@ -32,6 +36,8 @@ export const CUSTOM_PALETTE_ID = 255;
 export const GRADIENT_SIZE = 112;
 /** Palettes per /json/palx page. */
 const PALX_PAGE = 8;
+/** At most this many LEDs per per-LED ("i") post; longer segments are painted in several posts. */
+export const LEDS_PER_POST = 256;
 export const FALLBACK_TOAST = 'This strip supports up to 3 colours';
 
 export interface WledHooks {
@@ -50,6 +56,8 @@ export interface WledOptions {
   pollMs?: number;
   /** Minimum ms between two custom palette uploads to one host (1500). */
   uploadMs?: number;
+  /** Quiet time after the last 4–5 stop write before its palette is uploaded, on per-LED preview firmware (400). */
+  settleMs?: number;
   /** Delay of the read-back after our own writes (300). */
   readBackMs?: number;
   /** Minimum ms between probes of an unreachable host (10000). */
@@ -68,21 +76,28 @@ export interface NativeEffect {
 
 interface WledSeg {
   id?: number;
+  start?: number;
+  stop?: number;
+  len?: number;
   col?: number[][];
   fx?: number;
   pal?: number;
+  frz?: boolean;
 }
 
 interface WledInfo {
   ver?: string;
   cpalcount?: number;
   palcount?: number;
-  leds?: { cct?: boolean | number; rgbw?: boolean; lc?: number; seglc?: number[] };
+  leds?: { count?: number; cct?: boolean | number; rgbw?: boolean; lc?: number; seglc?: number[] };
 }
 
 interface PendingUpload {
   seg: number;
   stops: Hs[];
+  /** Time of the write; with `settle` the upload waits until settleMs after it (per-LED previews). */
+  at: number;
+  settle: boolean;
 }
 
 interface Host {
@@ -95,6 +110,14 @@ interface Host {
   palettes: string[];
   segIds: number[];
   customPalettes: boolean;
+  /** Per-LED "i" writes (WLED ≥ 0.10): live previews of 4–5 stops. */
+  perLed: boolean;
+  /** LEDs per segment id (stop - start from /json/state). */
+  segLens: Map<number, number>;
+  /** Segments we painted with "i" (frozen) and the stops painted, until a write unfreezes them. */
+  painted: Map<number, Hs[]>;
+  /** Tail of the state write queue (previews, selects, uploads run one after another, in order). */
+  queue: Promise<void>;
   /** /json/fxdata entries (effect parameters and defaults), [] when the firmware has none. */
   fxData: string[];
   /** Id of palette0.json (from /json/palx, else 255); undefined until looked up. */
@@ -208,6 +231,7 @@ export class WledDriver implements Driver {
     this.o = {
       pollMs: opts.pollMs ?? 5000,
       uploadMs: opts.uploadMs ?? 1500,
+      settleMs: opts.settleMs ?? 400,
       readBackMs: opts.readBackMs ?? 300,
       retryMs: opts.retryMs ?? 10000,
       timeoutMs: opts.timeoutMs ?? 3000,
@@ -305,7 +329,7 @@ export class WledDriver implements Driver {
     if (effect.pal !== undefined) seg.pal = index(effect.pal, h.palettes, 'palette');
     // A native effect replaces a gradient: drop a pending palette upload for this segment.
     if (h.pending?.seg === t.seg) this.dropPending(h);
-    await this.guard(h, async () => { await this.post(h, { seg: [seg] }); });
+    await this.guard(h, () => this.serial(h, async () => { await this.post(h, { seg: [this.unfreeze(h, t.seg, seg)] }); }));
   }
 
   /** Load a host's info and lists if needed; resolves when it is known to be up or down. */
@@ -335,7 +359,7 @@ export class WledDriver implements Driver {
   private host(name: string): Host {
     let h = this.hosts.get(name);
     if (!h) {
-      h = { host: name, status: 'unknown', lastProbe: -Infinity, info: {}, effects: [], palettes: [], segIds: [], customPalettes: false, fxData: [], lights: new Set(), lastUpload: -Infinity, lastWrite: -Infinity };
+      h = { host: name, status: 'unknown', lastProbe: -Infinity, info: {}, effects: [], palettes: [], segIds: [], customPalettes: false, perLed: false, segLens: new Map(), painted: new Map(), queue: Promise.resolve(), fxData: [], lights: new Set(), lastUpload: -Infinity, lastWrite: -Infinity };
       this.hosts.set(name, h);
     }
     return h;
@@ -363,6 +387,8 @@ export class WledDriver implements Driver {
       h.effects = Array.isArray(effects) ? effects.map(String) : [];
       h.palettes = Array.isArray(palettes) ? palettes.map(String) : [];
       h.segIds = segIdsOf(state);
+      h.segLens = segLensOf(state);
+      h.perLed = versionAtLeast(h.info.ver, 0, 10);
       h.customPalettes = typeof h.info.cpalcount === 'number' || versionAtLeast(h.info.ver, 0, 14);
       h.fxData = Array.isArray(fxData) ? fxData.map((x) => (typeof x === 'string' ? x : '')) : [];
       h.customId = h.customPalettes ? await this.findCustomId(h) : undefined;
@@ -435,7 +461,7 @@ export class WledDriver implements Driver {
     if (stops.length === 1) {
       if (h.pending?.seg === seg) this.dropPending(h);
       this.fallbackToasted.delete(lightId);
-      await this.post(h, { seg: [{ id: seg, col: [hsToRgb(stops[0]!)], pal: 0, fx: 0 }] });
+      await this.serial(h, async () => { await this.post(h, { seg: [this.unfreeze(h, seg, { id: seg, col: [hsToRgb(stops[0]!)], pal: 0, fx: 0 })] }); });
       return;
     }
     let use = stops.slice(0, 5);
@@ -450,18 +476,52 @@ export class WledDriver implements Driver {
     }
     if (use.length <= 3) {
       if (h.pending?.seg === seg) this.dropPending(h);
-      await this.post(h, { seg: [this.gradientSeg(h, seg, use)] });
+      const body = this.gradientSeg(h, seg, use);
+      await this.serial(h, async () => { await this.post(h, { seg: [this.unfreeze(h, seg, body)] }); });
       return;
     }
-    // 4–5 stops: custom palette upload, at most once per uploadMs; live 3-stop previews in between.
-    h.pending = { seg, stops: use };
+    if (h.perLed) {
+      // 4–5 stops: paint every LED now (all stops, as the palette will look); upload once the stops settle.
+      const stopsNow = use;
+      h.pending = { seg, stops: stopsNow, at: this.clock.now(), settle: true };
+      this.scheduleUpload(h);
+      const posts = ledPosts(seg, perLedColours(stopsNow, this.segLen(h, seg)));
+      await this.serial(h, async () => {
+        h.painted.set(seg, stopsNow);
+        for (const body of posts) await this.post(h, body);
+      });
+      return;
+    }
+    // No per-LED writes: upload at most once per uploadMs, live 3-stop previews in between.
+    h.pending = { seg, stops: use, at: this.clock.now(), settle: false };
     const due = h.lastUpload + this.o.uploadMs - this.clock.now();
     if (due <= 0 && !h.uploading && h.uploadTimer === undefined) {
       await this.flushUpload(h);
       return;
     }
-    await this.post(h, { seg: [this.gradientSeg(h, seg, use.slice(0, 3))] });
+    const body = { seg: [this.gradientSeg(h, seg, use.slice(0, 3))] };
+    await this.serial(h, async () => { await this.post(h, body); });
     this.scheduleUpload(h);
+  }
+
+  /** Run a state write after the ones queued before it (one at a time per host, in call order). */
+  private serial<T>(h: Host, fn: () => Promise<T>): Promise<T> {
+    const run = h.queue.then(fn);
+    h.queue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  /** Add frz: false to a segment write when we froze that segment with a per-LED preview. */
+  private unfreeze<T extends Record<string, unknown>>(h: Host, seg: number, body: T): T {
+    if (!h.painted.has(seg)) return body;
+    h.painted.delete(seg);
+    return { ...body, frz: false };
+  }
+
+  /** LEDs of a segment: stop - start from /json/state, else the device's LED count. */
+  private segLen(h: Host, seg: number): number {
+    const n = h.segLens.get(seg) ?? h.info.leds?.count;
+    return typeof n === 'number' && n > 0 ? Math.min(Math.round(n), 4096) : 1;
   }
 
   private gradientSeg(h: Host, seg: number, stops: Hs[]): Record<string, unknown> {
@@ -504,9 +564,17 @@ export class WledDriver implements Driver {
     return Math.min(...found.map((f) => f.id));
   }
 
+  /** Arm the upload of the pending palette: when the rate limit allows and (per-LED previews) the stops settled.
+   * A settling write re-arms the timer; otherwise a running timer stays. */
   private scheduleUpload(h: Host): void {
-    if (h.uploadTimer !== undefined || h.uploading || !h.pending || this.closed) return;
-    const wait = Math.max(0, h.lastUpload + this.o.uploadMs - this.clock.now());
+    const p = h.pending;
+    if (h.uploading || !p || this.closed) return;
+    if (h.uploadTimer !== undefined) {
+      if (!p.settle) return;
+      this.clock.clearTimeout(h.uploadTimer);
+    }
+    const now = this.clock.now();
+    const wait = Math.max(0, h.lastUpload + this.o.uploadMs - now, p.settle ? p.at + this.o.settleMs - now : 0);
     h.uploadTimer = this.clock.setTimeout(() => {
       h.uploadTimer = undefined;
       this.guard(h, () => this.flushUpload(h)).catch((err: Error) => {
@@ -524,25 +592,27 @@ export class WledDriver implements Driver {
     }
   }
 
-  /** Upload the pending palette and select it on its segment. */
+  /** Upload the pending palette and select it on its segment (queued after earlier writes, e.g. a preview). */
   private async flushUpload(h: Host): Promise<void> {
     const p = h.pending;
     if (!p) return;
     delete h.pending;
     h.lastUpload = h.lastWrite = this.clock.now();
-    const run = (async () => {
+    const run = this.serial(h, async () => {
       const form = new FormData();
       form.append('data', new Blob([JSON.stringify(paletteFile(p.stops))], { type: 'application/json' }), CUSTOM_PALETTE_FILE);
       await this.request(h, '/upload', { method: 'POST', body: form });
       h.palette = p.stops;
       // The id can change with the upload (WLED 16 lists a first custom palette only once it exists).
       const pal = (h.customId = await this.findCustomId(h));
-      const state = await this.post(h, { seg: [{ id: p.seg, col: gradientColours(p.stops), pal, ...this.gradientFx(h) }], v: true });
+      // frz: false ends a per-LED preview (WLED freezes a segment painted with "i").
+      const state = await this.post(h, { seg: [{ id: p.seg, col: gradientColours(p.stops), pal, ...this.gradientFx(h), frz: false }], v: true });
+      h.painted.delete(p.seg);
       const got = state?.seg?.find((s) => (s.id ?? 0) === p.seg)?.pal;
       if (typeof got === 'number' && got !== pal) {
         log.warn(`wled: ${h.host} rejected custom palette id ${pal} on segment ${p.seg} (it answers pal ${got})`);
       }
-    })();
+    });
     h.uploading = run;
     try {
       await run;
@@ -584,6 +654,7 @@ export class WledDriver implements Driver {
       return;
     }
     const segIds = segIdsOf(state);
+    h.segLens = segLensOf(state);
     if (segIds.join() !== h.segIds.join()) {
       h.segIds = segIds;
       this.hooks?.refresh();
@@ -597,7 +668,7 @@ export class WledDriver implements Driver {
       const t = this.target(light);
       const seg = t && state.seg?.find((s) => (s.id ?? 0) === t.seg);
       if (!seg) continue;
-      const stops = await this.stopsOf(h, seg);
+      const stops = await this.stopsOf(h, seg, t.seg);
       if (!stops) continue;
       const cur = this.hooks?.stopsOf(id);
       if (cur && sameStops(cur, stops)) continue;
@@ -605,8 +676,10 @@ export class WledDriver implements Driver {
     }
   }
 
-  /** Stops a segment shows: Solid → its colour; Color Gradient → 2–3 colours; our custom palette → its stops. */
-  private async stopsOf(h: Host, seg: WledSeg): Promise<Hs[] | undefined> {
+  /** Stops a segment shows: Solid → its colour; Color Gradient → 2–3 colours; our custom palette → its stops.
+   * A frozen segment (our per-LED preview) shows the stops we painted (unknown when it isn't ours). */
+  private async stopsOf(h: Host, seg: WledSeg, id: number): Promise<Hs[] | undefined> {
+    if (seg.frz === true || h.painted.has(id)) return h.painted.get(id);
     const col = (seg.col ?? []).map(toRgb);
     if (seg.fx === 0) return [rgbToHs(col[0] ?? [0, 0, 0])];
     if (seg.pal !== undefined && seg.pal === h.palettes.indexOf(GRADIENT_PALETTE)) {
@@ -676,6 +749,65 @@ function palxStops(v: unknown): Hs[] | undefined {
 
 function segIdsOf(state: { seg?: WledSeg[] } | undefined): number[] {
   return Array.isArray(state?.seg) ? state.seg.map((s, i) => (typeof s.id === 'number' ? s.id : i)) : [];
+}
+
+/** LEDs per segment id: stop - start, else len (segments without either are left out). */
+function segLensOf(state: { seg?: WledSeg[] } | undefined): Map<number, number> {
+  const out = new Map<number, number>();
+  (Array.isArray(state?.seg) ? state.seg : []).forEach((s, i) => {
+    const n = typeof s.start === 'number' && typeof s.stop === 'number' ? s.stop - s.start : s.len;
+    if (typeof n === 'number' && n > 0) out.set(typeof s.id === 'number' ? s.id : i, n);
+  });
+  return out;
+}
+
+/** Colours of `count` LEDs showing the stops as WLED renders our palette0.json: stops evenly spaced over palette
+ * positions 0..255 (as paletteFile), LEDs evenly spread over 0..255, linear RGB in between. */
+export function perLedColours(stops: Hs[], count: number): Rgb[] {
+  const rgb = stops.map(hsToRgb);
+  const n = rgb.length;
+  const pos = rgb.map((_, i) => (n > 1 ? Math.round((i * 255) / (n - 1)) : 0));
+  const out: Rgb[] = [];
+  for (let j = 0; j < count; j++) {
+    const x = count > 1 ? (j * 255) / (count - 1) : 0;
+    let k = 0;
+    while (k < n - 2 && x > pos[k + 1]!) k++;
+    const a = rgb[k]!;
+    const b = rgb[Math.min(k + 1, n - 1)]!;
+    const span = (pos[k + 1] ?? pos[k]!) - pos[k]!;
+    const f = span > 0 ? Math.min(1, Math.max(0, (x - pos[k]!) / span)) : 0;
+    out.push([0, 1, 2].map((c) => Math.round(a[c]! + (b[c]! - a[c]!) * f)) as Rgb);
+  }
+  return out;
+}
+
+const hex = (c: Rgb) => c.map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+
+/** Per-LED state posts for a segment: {seg:[{id, fx: 0, i}]}, at most LEDS_PER_POST LEDs each. "i" holds hex
+ * colours for consecutive LEDs; a run of 3+ equal colours is a range [start, stop, "RRGGBB"]; later posts start
+ * with their first LED index. */
+export function ledPosts(seg: number, colours: Rgb[]): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  for (let from = 0; from < colours.length; from += LEDS_PER_POST) {
+    const to = Math.min(colours.length, from + LEDS_PER_POST);
+    const i: (string | number)[] = [];
+    // WLED paints a bare colour at the LED after the previous one (0 first): a later post names its first LED.
+    let named = from === 0;
+    for (let j = from; j < to; ) {
+      const c = hex(colours[j]!);
+      let e = j + 1;
+      while (e < to && hex(colours[e]!) === c) e++;
+      if (e - j >= 3) i.push(j, e, c);
+      else {
+        if (!named) i.push(j);
+        for (let k = j; k < e; k++) i.push(c);
+      }
+      named = true;
+      j = e;
+    }
+    out.push({ seg: [{ id: seg, fx: 0, i }] });
+  }
+  return out;
 }
 
 export function isWledDriver(d: unknown): d is WledDriver {

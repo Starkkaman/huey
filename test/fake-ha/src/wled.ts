@@ -1,8 +1,9 @@
 // Fake WLED JSON API: /json/state (GET/POST), /json/info, /json/eff, /json/pal, /json/palx?page=N (8 per page),
 // /json/fxdata, /upload (multipart file upload, e.g. custom palette files palette0..9.json) and GET of uploaded
-// files. Options: firmware version, segment count, palette list, white support, custom palette ids (`paletteIds`:
-// "legacy" 255 - N as on 0.14/0.15, or "wled16" 200 + N with unknown palette ids answered as 0); `down` makes
-// every request fail like an unreachable host.
+// files. Options: firmware version, segment count and length, palette list, white support, custom palette ids
+// (`paletteIds`: "legacy" 255 - N as on 0.14/0.15, or "wled16" 200 + N with unknown palette ids answered as 0);
+// `down` makes every request fail like an unreachable host. Per-LED writes ("i": [r,g,b] lists, hex strings,
+// index ranges) freeze the segment (`frz`) and are kept in `painted`; `render` gives what a segment shows.
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -24,6 +25,8 @@ export interface WledSegment {
   o1?: boolean;
   o2?: boolean;
   o3?: boolean;
+  /** Frozen: set by a per-LED ("i") write, cleared by frz: false. */
+  frz?: boolean;
 }
 
 export interface WledState {
@@ -43,8 +46,10 @@ export interface FakeWledOptions {
   host?: string;
   /** Firmware version (default 0.15.0). /json/info has `cpalcount` (custom palettes) from 0.14 on. */
   ver?: string;
-  /** Number of segments (default 1), 60 LEDs each, ids 0..n-1. */
+  /** Number of segments (default 1), `leds` LEDs each, ids 0..n-1. */
   segments?: number;
+  /** LEDs per segment (default 60). */
+  leds?: number;
   /** Palette names served by /json/pal (default WLED_PALETTES). */
   palettes?: string[];
   /** leds.cct / leds.rgbw in /json/info. */
@@ -75,6 +80,11 @@ export interface FakeWled {
   files: Map<string, string>;
   /** Every request as "METHOD /path", newest last. */
   requests: string[];
+  /** LED colours painted with "i" per segment id (black where unpainted; kept until the next freeze). */
+  painted: Map<number, number[][]>;
+  /** What a segment's LEDs show: painted while frozen, else solid (fx 0), Color Gradient or a custom palette on the
+   * Palette effect (stops evenly over 0..255, LEDs evenly over 0..255, linear RGB); undefined for anything else. */
+  render(segId: number): number[][] | undefined;
   /** When true every request is dropped (connection destroyed), like an unreachable host. */
   down: boolean;
   onChange?: (state: WledState) => void;
@@ -84,13 +94,13 @@ export interface FakeWled {
 /** Colours of the `gradient` start state: the HA entity's warm orange first, then pink and violet. */
 export const WLED_GRADIENT_COLOURS = [[255, 120, 40], [255, 40, 120], [120, 40, 255]];
 
-function initialState(segments = 1, gradient = false, palettes = WLED_PALETTES): WledState {
+function initialState(segments = 1, gradient = false, palettes = WLED_PALETTES, leds = 60): WledState {
   const seg: WledSegment[] = [];
   const look = gradient
     ? { col: WLED_GRADIENT_COLOURS.map((c) => [...c]), fx: WLED_EFFECTS.indexOf('Palette'), sx: 0, pal: Math.max(0, palettes.indexOf('* Color Gradient')) }
     : { col: [[255, 120, 40], [0, 0, 0], [0, 0, 0]], fx: 0, sx: 128, pal: 0 };
   for (let id = 0; id < Math.max(1, segments); id++) {
-    seg.push({ id, start: id * 60, stop: id * 60 + 60, len: 60, on: true, bri: 255, ix: 128, ...look, col: look.col.map((c) => [...c]) });
+    seg.push({ id, start: id * leds, stop: id * leds + leds, len: leds, on: true, bri: 255, ix: 128, ...look, col: look.col.map((c) => [...c]) });
   }
   return { on: true, bri: 128, transition: 7, seg };
 }
@@ -100,7 +110,48 @@ function versionAtLeast(ver: string, major: number, minor: number): boolean {
   return a > major || (a === major && b >= minor);
 }
 
-function applyPatch(state: WledState, body: Record<string, unknown>, validPal: (pal: number) => boolean = () => true): void {
+/** WLED's "i" list on a segment's LEDs: a bare colour ([r,g,b] or "RRGGBB") paints the LED after the previous one;
+ * one integer before a colour sets that LED; two integers [start, stop) paint a range. */
+export function paintLeds(leds: number[][], list: unknown[]): void {
+  let start = 0;
+  let stop = 0;
+  let set = 0;
+  for (const x of list) {
+    if (typeof x === 'number') {
+      if (!set) start = Math.abs(Math.trunc(x));
+      else stop = Math.abs(Math.trunc(x));
+      set++;
+      continue;
+    }
+    let c = [0, 0, 0];
+    if (Array.isArray(x)) c = [0, 1, 2].map((k) => Number(x[k]) || 0);
+    else if (typeof x === 'string' && /^[0-9a-f]{6}([0-9a-f]{2})?$/i.test(x)) c = [0, 2, 4].map((k) => parseInt(x.slice(k, k + 2), 16));
+    if (set < 2 || stop <= start) stop = start + 1;
+    while (start < stop) {
+      if (start < leds.length) leds[start] = [...c];
+      start++;
+    }
+    set = 0;
+  }
+}
+
+/** `count` LEDs over stops [pos, r, g, b] (positions 0..255), linear RGB between neighbouring stops. */
+export function spreadStops(stops: number[][], count: number): number[][] {
+  const out: number[][] = [];
+  for (let j = 0; j < count; j++) {
+    const x = count > 1 ? (j * 255) / (count - 1) : 0;
+    let k = 0;
+    while (k < stops.length - 2 && x > stops[k + 1]![0]!) k++;
+    const a = stops[k]!;
+    const b = stops[Math.min(k + 1, stops.length - 1)]!;
+    const span = b[0]! - a[0]!;
+    const f = span > 0 ? Math.min(1, Math.max(0, (x - a[0]!) / span)) : 0;
+    out.push([1, 2, 3].map((c) => Math.round(a[c]! + (b[c]! - a[c]!) * f)));
+  }
+  return out;
+}
+
+function applyPatch(state: WledState, body: Record<string, unknown>, validPal: (pal: number) => boolean = () => true, painted = new Map<number, number[][]>()): void {
   if (typeof body.on === 'boolean') state.on = body.on;
   else if (body.on === 't') state.on = !state.on;
   if (typeof body.bri === 'number') state.bri = Math.max(0, Math.min(255, body.bri));
@@ -114,6 +165,13 @@ function applyPatch(state: WledState, body: Record<string, unknown>, validPal: (
         if (patch[key] !== undefined) (seg as unknown as Record<string, unknown>)[key] = patch[key];
       }
       if (typeof patch.pal === 'number' && !validPal(patch.pal)) seg.pal = 0;
+      if (typeof patch.frz === 'boolean') seg.frz = patch.frz;
+      if (Array.isArray(patch.i)) {
+        // As WLED: the first per-LED write freezes the segment and clears it to black.
+        if (!seg.frz || !painted.has(id)) painted.set(id, Array.from({ length: seg.stop - seg.start }, () => [0, 0, 0]));
+        seg.frz = true;
+        paintLeds(painted.get(id)!, patch.i as unknown[]);
+      }
     });
   }
 }
@@ -152,11 +210,13 @@ export async function startFakeWled(opts: FakeWledOptions = {}): Promise<FakeWle
   const fake: FakeWled = {
     port: 0,
     host: '',
-    state: initialState(opts.segments, opts.gradient, palettes),
+    state: initialState(opts.segments, opts.gradient, palettes, opts.leds),
     posts: [],
     uploads: [],
     files: new Map(),
     requests: [],
+    painted: new Map(),
+    render: () => undefined,
     down: false,
     close: () => Promise.resolve(),
   };
@@ -190,10 +250,32 @@ export async function startFakeWled(opts: FakeWledOptions = {}): Promise<FakeWle
     return { m, p: Object.fromEntries(entries.slice(at, at + 8).map(([id, v]) => [String(id), v])) };
   };
 
+  const paletteFileStops = (n: number): number[][] => {
+    const out: number[][] = [];
+    try {
+      const p = (JSON.parse(fake.files.get(`palette${n}.json`) ?? '{}') as { palette?: number[] }).palette ?? [];
+      for (let i = 0; i + 3 < p.length; i += 4) out.push(p.slice(i, i + 4));
+    } catch {
+      /* not a palette file */
+    }
+    return out;
+  };
+  fake.render = (segId) => {
+    const seg = fake.state.seg.find((s) => s.id === segId);
+    if (!seg) return undefined;
+    const count = seg.stop - seg.start;
+    if (seg.frz) return (fake.painted.get(segId) ?? []).map((c) => [...c]);
+    if (seg.fx === 0) return Array.from({ length: count }, () => [...(seg.col[0] ?? [0, 0, 0])]);
+    if (seg.fx !== WLED_EFFECTS.indexOf('Palette')) return undefined;
+    if (seg.pal === palettes.indexOf('* Color Gradient')) return spreadStops(seg.col.slice(0, 3).map((c, i) => [i * 127.5, ...c]), count);
+    for (let n = 0; n < customPalettes(); n++) if (customId(n) === seg.pal) return spreadStops(paletteFileStops(n), count);
+    return undefined;
+  };
+
   const info = () => ({
     ver,
     vid: 2412100,
-    leds: { count: 60 * fake.state.seg.length, rgbw: opts.rgbw ?? false, cct: opts.cct ?? false, pwr: 0, fps: 42, maxpwr: 850, maxseg: 32 },
+    leds: { count: (opts.leds ?? 60) * fake.state.seg.length, rgbw: opts.rgbw ?? false, cct: opts.cct ?? false, pwr: 0, fps: 42, maxpwr: 850, maxseg: 32 },
     name: 'TV Strip',
     udpport: 21324,
     live: false,
@@ -223,7 +305,7 @@ export async function startFakeWled(opts: FakeWledOptions = {}): Promise<FakeWle
         .then((raw) => {
           const body = JSON.parse(raw.toString('utf8') || '{}') as Record<string, unknown>;
           fake.posts.push(body);
-          applyPatch(fake.state, body, validPal);
+          applyPatch(fake.state, body, validPal, fake.painted);
           fake.onChange?.(fake.state);
           send(200, body.v ? fake.state : { success: true });
         })

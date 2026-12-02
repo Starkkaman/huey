@@ -97,7 +97,8 @@ test/fake-ha/ — fake Home Assistant for dev and tests
   src/wled.ts — fake WLED JSON API (/json/state, /json/info, /json/eff, /json/pal, /json/palx pages, /json/fxdata,
                 /upload + uploaded files; options: firmware version, segments, palette list, white, `gradient` start
                 (3 colours in Color Gradient; used by main.ts), `paletteIds` legacy 255 − N / wled16 200 + N
-                (default by version); `down` = unreachable)
+                (default by version); `leds` per segment; per-LED "i" writes freeze a segment (`frz`), kept in
+                `painted`; `render(seg)` = the LEDs a segment shows; `down` = unreachable)
   fixture.ts/server.ts option `sources`: a palette sensor + a media player with artwork
                 (HTTP /api/media_player_proxy/<id> with the token, setPicture, media_play/pause services)
   src/picture.ts — test artwork (colour bands as PNG/JPEG) served by the fake HA's media player proxy
