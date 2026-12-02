@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+- Fix: the add-on now receives its Home Assistant token (the start script runs with the container environment).
+- Security: the server only accepts the Supervisor ingress proxy unless dev mode is asked for explicitly; a missing token no longer opens it up.
+- Setup: a room switch tapped twice quickly no longer re-hides the room.
+
 ## 0.1.0
 
 First release.

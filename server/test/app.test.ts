@@ -1,4 +1,5 @@
 // End to end: fake HA ⇄ Huey server ⇄ a browser-like websocket client.
+import { VERSION } from '../src/hub.js';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -78,7 +79,7 @@ describe('Huey server against the fake HA', () => {
   });
 
   it('sends hello then a snapshot on connect', () => {
-    expect(c.msgs[0]?.msg).toMatchObject({ type: 'hello', version: '0.1.0', wizardDone: false, settings: { theme: 'auto' } });
+    expect(c.msgs[0]?.msg).toMatchObject({ type: 'hello', version: VERSION, wizardDone: false, settings: { theme: 'auto' } });
     const snap = c.msgs[1]?.msg as unknown as Snapshot & { type: string };
     expect(snap.type).toBe('snapshot');
     expect(snap.rooms.map((r) => r.id)).toContain('_other');

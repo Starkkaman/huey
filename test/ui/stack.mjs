@@ -24,7 +24,7 @@ export async function startStack({ base = 18000, log = false } = {}) {
   const env = {
     ...process.env,
     FAKE_HA_PORT: String(ports.ha), FAKE_WLED_PORT: String(ports.wled), FAKE_HA_TOKEN: 'ui-token',
-    HUEY_HA_URL: `ws://127.0.0.1:${ports.ha}/api/websocket`, HUEY_HA_TOKEN: 'ui-token',
+    HUEY_DEV: '1', HUEY_HA_URL: `ws://127.0.0.1:${ports.ha}/api/websocket`, HUEY_HA_TOKEN: 'ui-token',
     HUEY_PORT: String(ports.server), HUEY_VITE_PORT: String(ports.vite), HUEY_DATA: data, HUEY_LOG_LEVEL: 'warn',
   };
   const procs = [

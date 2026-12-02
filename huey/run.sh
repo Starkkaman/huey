@@ -1,5 +1,6 @@
-#!/bin/sh
-# Huey add-on start script (no bashio). Options come from /data/options.json (written by the Supervisor).
+#!/usr/bin/with-contenv sh
+# Huey add-on start script (no bashio). with-contenv: the base image runs s6 (/init), which hides the container's
+# environment (SUPERVISOR_TOKEN) from services unless they ask for it. Options come from /data/options.json (written by the Supervisor).
 set -e
 
 OPTIONS=/data/options.json

@@ -16,7 +16,7 @@ const env = {
   FAKE_HA_PORT: fakePort,
   FAKE_WLED_PORT: process.env.FAKE_WLED_PORT ?? '8125',
   FAKE_HA_TOKEN: token,
-  HUEY_HA_URL: `ws://127.0.0.1:${fakePort}/api/websocket`,
+  HUEY_DEV: '1', HUEY_HA_URL: `ws://127.0.0.1:${fakePort}/api/websocket`,
   HUEY_HA_TOKEN: token,
   HUEY_PORT: process.env.HUEY_PORT ?? '8099',
   HUEY_DATA: process.env.HUEY_DATA ?? path.join(root, '.dev-data'),

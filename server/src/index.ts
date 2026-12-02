@@ -20,9 +20,9 @@ const app = await startApp({
   dataDir: dataDir(),
   // The add-on's public config folder (addon_config map) is /config inside the container.
   driversDir: process.env.HUEY_DRIVERS || DEFAULT_DRIVERS_DIR,
-  // Production (add-on, SUPERVISOR_TOKEN set): only the Supervisor ingress proxy may connect.
-  // Development (no Supervisor, or HUEY_DEV=1): anyone.
-  dev: process.env.HUEY_DEV === '1' || !process.env.SUPERVISOR_TOKEN,
+  // Only the Supervisor ingress proxy may connect, unless dev mode is asked for explicitly (HUEY_DEV=1, set by
+  // tools/dev.mjs and the UI test stack). A missing token must never open the server to everyone.
+  dev: process.env.HUEY_DEV === '1',
 });
 
 const stop = () => {
