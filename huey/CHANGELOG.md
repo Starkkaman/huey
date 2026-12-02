@@ -2,4 +2,18 @@
 
 ## 0.1.0
 
-- Project skeleton: add-on, server that reads rooms and lights from Home Assistant, placeholder page.
+First release.
+
+- Full-screen colour wheel from the sidebar (ingress): rooms from your areas, tap/hold selection with Undo, hue ring
+  and white disc (colour temperature per bulb), ring spin, saturation drag, brightness arc.
+- Harmonies: Same, Free, Complement, Analogous, Triad.
+- LED strips: WLED gradients with 1–3 stops, 4–5 with custom palettes; native WLED effects and palettes.
+- Effects run in the add-on: Drift, Breathe, Candle, Fireplace, Aurora, Ocean, Sunset, Sunrise, Party, Rainbow;
+  they survive closing the browser and restarts.
+- Colour sync from media player artwork or colour sensors.
+- Scenes: your Home Assistant scenes and "Save the house as a scene".
+- Per-light rate limiting with coalescing, so Zigbee and Wi-Fi bulbs are never flooded.
+- Setup wizard and Settings (appearance, rooms, lights with Test, drivers, speed).
+- User drivers: no-code YAML drivers and JS drivers in the add-on config folder.
+- Phone, tablet, kiosk and desktop layouts; day and night themes.
+- Prebuilt images for amd64 and aarch64.

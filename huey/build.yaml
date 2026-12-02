@@ -1,3 +1,8 @@
+# Base image per arch (official Home Assistant add-on base, Alpine 3.21, which ships Node 22).
 build_from:
   aarch64: ghcr.io/home-assistant/aarch64-base:3.21
   amd64: ghcr.io/home-assistant/amd64-base:3.21
+labels:
+  org.opencontainers.image.title: Huey
+  org.opencontainers.image.source: https://github.com/Starkkaman/huey
+  org.opencontainers.image.licenses: MIT
