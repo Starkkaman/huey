@@ -49,6 +49,8 @@ export interface EntityEntry {
   entity_category: string | null;
   icon: string | null;
   labels: string[];
+  /** WLED: "<mac>" for the main light, "<mac>_<segment>" for segment lights. */
+  unique_id?: string;
 }
 
 export interface ConfigEntry {
@@ -249,6 +251,7 @@ export function buildDemoHouse(opts: { wledHost?: string } = {}): DemoHouse {
   entities.push({
     entity_id: 'light.tv_strip',
     id: 'ent_wled_tv',
+    unique_id: '000000000000_0',
     name: null,
     original_name: null,
     platform: 'wled',

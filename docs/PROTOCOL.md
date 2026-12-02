@@ -58,8 +58,20 @@ app may `import type` them).
   order or hidden rooms changed in settings). Clients replace their whole state with it.
 - Off lights keep their last known `brightness`, `mode`, `hs`/`kelvin` with `on: false`. `hs` is sent in colour mode,
   `kelvin` in white mode (HA `color_mode: color_temp`); brightness-only lights are `mode: "white"` without kelvin.
-- `kind: "strip"` only when the light's driver declares `caps.maxStops` (no built-in driver does yet, WLED comes
-  in task 3); on/off-only lights are `kind: "onoff"`, `mode: "onoff"`, `brightness: 1`.
+- `kind: "strip"` only when the light's driver declares `caps.maxStops`; on/off-only lights are `kind: "onoff"`,
+  `mode: "onoff"`, `brightness: 1`.
+- WLED strips (`driver: "wled"`): `caps.maxStops` is 5 on firmware with custom palettes (≥ 0.14), else 3;
+  `caps.effects` / `caps.palettes` are the device's `/json/eff` / `/json/pal` names (reserved effect slots left out);
+  `caps.white` only when the strip has a white channel or CCT. A segment light is a strip on its own segment; the
+  main light is the strip only while the device has one segment (with several it is a brightness-only bulb).
+  Until the device has answered, and while it is unreachable, the light has no `maxStops` (a bulb); unreachable
+  gives one error `toast` "<name>: WLED is not reachable" per outage. Stops: 1 = solid colour; 2–3 = the
+  "* Color Gradient" palette (2 stops get their midpoint as the middle colour); 4–5 = a custom palette, uploaded at
+  most every 1.5 s (in between the strip previews the first 3 stops). 4–5 stops on older firmware are cut to 3
+  with an info toast "This strip supports up to 3 colours". `set` colour/white/brightness and `power` go through HA.
+  `stops` are read back from the strip (every 5 s while a browser is connected, and after Huey's own writes) and
+  arrive as `lights` patches when they differ from the stored ones (only for solid colour, the Color Gradient
+  palette or Huey's custom palette; other effects/palettes leave the stored stops alone).
 - `icon` is `settings.lightIcons[id]` or a guess from the name: lamp, floor, ceiling, sconce, bedside, spot, strip,
   bulb. Hidden lights are still in the snapshot; clients filter with `settings.hiddenLights`.
 - `Scene.colours` are computed when a snapshot is built (not patched live). `sources` is `[]` until the engine task.

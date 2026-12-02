@@ -6,7 +6,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { builtinRegistry, type DriverContext, type DriverRegistry } from './drivers/index.js';
+import { builtinRegistry, isWledDriver, type DriverContext, type DriverRegistry } from './drivers/index.js';
 import { EffectRegistry } from './effects.js';
 import { HaClient } from './ha.js';
 import { Hub } from './hub.js';
@@ -131,6 +131,23 @@ export async function startApp(opts: AppOptions): Promise<App> {
   });
   const hub: Hub = new Hub({ live, limiter, effects, store, clock, callService: (d, s, data, target) => ha.callService(d, s, data, target) });
 
+  // WLED strips (drivers/wled.ts): toasts, caps refresh, read-back of stops while browsers are connected.
+  const wled = drivers.list().find(isWledDriver);
+  let browsers = 0;
+  wled?.bind(
+    {
+      toast: (text, kind) => hub.toast(text, kind),
+      stopsOf: (id) => store.data.stops[id],
+      publishStops: (id, stops) => {
+        store.update({ stops: { ...store.data.stops, [id]: stops } }).catch((err: Error) => log.error(`store: ${err.message}`));
+        live.refresh();
+      },
+      refresh: () => live.refresh(),
+    },
+    ctx,
+  );
+  ha.on('connected', () => wled?.reset());
+
   let registryTimer: NodeJS.Timeout | null = null;
   const loadRegistry = async () => {
     const [areas, devices, entities, configEntries] = await Promise.all([
@@ -184,7 +201,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
       socket.destroy();
       return;
     }
-    wss.handleUpgrade(req, socket, head, (ws: WebSocket) => hub.attach(ws));
+    wss.handleUpgrade(req, socket, head, (ws: WebSocket) => {
+      hub.attach(ws);
+      wled?.setClients(++browsers);
+      ws.once('close', () => wled?.setClients(--browsers));
+    });
   });
 
   await new Promise<void>((resolve) => server.listen(opts.port, opts.host ?? '0.0.0.0', resolve));
@@ -205,6 +226,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     close: async () => {
       if (registryTimer) clearTimeout(registryTimer);
       limiter.close();
+      wled?.close();
       hub.close();
       ha.close();
       wss.close();

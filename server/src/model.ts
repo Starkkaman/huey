@@ -39,6 +39,8 @@ export interface Light {
   members?: string[];
   /** host[:port] of a WLED device. */
   wledHost?: string;
+  /** Entity registry unique_id (WLED: "<mac>" main light, "<mac>_<segment>" segment lights). */
+  uniqueId?: string;
 }
 
 export interface Room {
@@ -141,6 +143,7 @@ export function buildModel(reg: RegistrySnapshot, states: Map<string, HaState> |
       supportedFeatures: typeof attrs.supported_features === 'number' ? attrs.supported_features : 0,
     };
     if (members) light.members = members;
+    if (ent?.unique_id) light.uniqueId = ent.unique_id;
     if (platform === 'wled') {
       const entry = ent?.config_entry_id ? entries.get(ent.config_entry_id) : undefined;
       const host = hostFromUrl(device?.configuration_url) ?? (typeof entry?.data?.host === 'string' ? entry.data.host : undefined);

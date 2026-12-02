@@ -34,14 +34,16 @@ server/ — Node 22 + TS (ws, yaml)
   src/settings.ts — settings defaults, patch validation/merge
   src/ingress.ts — production guard: only the Supervisor ingress proxy (+ loopback)
   src/colour.ts — hs/kelvin → hex helpers
-  src/drivers/ — driver interface (types.ts), registry (priority order), built-ins ha-light.ts and group.ts
+  src/drivers/ — driver interface (types.ts), registry (priority order), built-ins ha-light.ts and group.ts,
+                 wled.ts (WLED strips: gradients/custom palettes/native effects via the JSON API, read-back of stops)
   src/ha.ts — HA websocket client (auth, reconnect, commands, subscribeEvents/subscribeEntities, callService, registries)
   src/ha-types.ts — HA reply shapes (type-only, shared with web)
   src/model.ts — registries + states → internal rooms, lights, scenes (areas, capabilities, groups, WLED host)
   src/store.ts — JSON store at $HUEY_DATA/huey.json (default /data): settings + strip stops, atomic writes
   src/log.ts — levelled logger (HUEY_LOG_LEVEL)
   test/ — vitest: model + live view, drivers, rate limiter (fake-clock.ts), store/settings/ingress, HA client,
-          app.test.ts end to end against the fake HA
+          app.test.ts end to end against the fake HA; wled.test.ts (WLED driver vs the fake WLED) and
+          wled-app.test.ts (WLED strips end to end)
 
 web/ — Vite + TS, no framework (base './' for ingress)
   index.html, src/main.ts — placeholder: connects to api/ws, lists rooms and lights
@@ -53,7 +55,8 @@ test/fake-ha/ — fake Home Assistant for dev and tests
   src/fixture.ts — invented "Demo House" (areas, devices, entities, config entries, states, scenes, sun)
   src/server.ts — fake HA websocket (auth, get_states, subscribe_events, call_service incl. scene.create,
                   registries; failService hook for tests)
-  src/wled.ts — fake WLED JSON API (/json/state, /json/info, /json/eff, /json/pal)
+  src/wled.ts — fake WLED JSON API (/json/state, /json/info, /json/eff, /json/pal, /upload + uploaded files;
+                options: firmware version, segments, palette list, white; `down` = unreachable)
   src/main.ts — standalone runner for npm run dev
   test/ — vitest: scenes, events, fake WLED
 

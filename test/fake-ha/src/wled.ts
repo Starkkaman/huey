@@ -1,4 +1,6 @@
-// Fake WLED JSON API: /json/state (GET/POST), /json/info, /json/eff, /json/pal.
+// Fake WLED JSON API: /json/state (GET/POST), /json/info, /json/eff, /json/pal, /upload (multipart file upload,
+// e.g. custom palette files palette0..9.json) and GET of uploaded files. Options: firmware version, segment
+// count, palette list, white support; `down` makes every request fail like an unreachable host.
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -23,26 +25,57 @@ export interface WledState {
   seg: WledSegment[];
 }
 
-export const WLED_EFFECTS = ['Solid', 'Blink', 'Breathe', 'Wipe', 'Wipe Random', 'Random Colors', 'Sweep', 'Dynamic', 'Colorloop', 'Rainbow'];
+export const WLED_EFFECTS = ['Solid', 'Blink', 'Breathe', 'Wipe', 'Wipe Random', 'Random Colors', 'Sweep', 'Dynamic', 'Colorloop', 'Rainbow', 'RSVD', 'Palette'];
 export const WLED_PALETTES = ['Default', '* Random Cycle', '* Color 1', '* Colors 1&2', '* Color Gradient', '* Colors Only', 'Party', 'Cloud', 'Lava', 'Ocean'];
+
+export interface FakeWledOptions {
+  port?: number;
+  host?: string;
+  /** Firmware version (default 0.15.0). /json/info has `cpalcount` (custom palettes) from 0.14 on. */
+  ver?: string;
+  /** Number of segments (default 1), 60 LEDs each, ids 0..n-1. */
+  segments?: number;
+  /** Palette names served by /json/pal (default WLED_PALETTES). */
+  palettes?: string[];
+  /** leds.cct / leds.rgbw in /json/info. */
+  cct?: boolean;
+  rgbw?: boolean;
+}
+
+export interface FakeWledUpload {
+  name: string;
+  content: string;
+}
 
 export interface FakeWled {
   port: number;
   host: string;
   state: WledState;
-  /** Every POST body received, newest last. */
+  /** Every POST body received on /json/state, newest last. */
   posts: unknown[];
+  /** Every file received on /upload, newest last. */
+  uploads: FakeWledUpload[];
+  /** Uploaded files by name (without the leading slash). */
+  files: Map<string, string>;
+  /** Every request as "METHOD /path", newest last. */
+  requests: string[];
+  /** When true every request is dropped (connection destroyed), like an unreachable host. */
+  down: boolean;
   onChange?: (state: WledState) => void;
   close(): Promise<void>;
 }
 
-function initialState(): WledState {
-  return {
-    on: true,
-    bri: 128,
-    transition: 7,
-    seg: [{ id: 0, start: 0, stop: 60, len: 60, on: true, bri: 255, col: [[255, 120, 40], [0, 0, 0], [0, 0, 0]], fx: 0, sx: 128, ix: 128, pal: 0 }],
-  };
+function initialState(segments = 1): WledState {
+  const seg: WledSegment[] = [];
+  for (let id = 0; id < Math.max(1, segments); id++) {
+    seg.push({ id, start: id * 60, stop: id * 60 + 60, len: 60, on: true, bri: 255, col: [[255, 120, 40], [0, 0, 0], [0, 0, 0]], fx: 0, sx: 128, ix: 128, pal: 0 });
+  }
+  return { on: true, bri: 128, transition: 7, seg };
+}
+
+function versionAtLeast(ver: string, major: number, minor: number): boolean {
+  const [a = 0, b = 0] = ver.split('.').map((x) => parseInt(x, 10) || 0);
+  return a > major || (a === major && b >= minor);
 }
 
 function applyPatch(state: WledState, body: Record<string, unknown>): void {
@@ -62,35 +95,64 @@ function applyPatch(state: WledState, body: Record<string, unknown>): void {
   }
 }
 
-function readBody(req: http.IncomingMessage): Promise<string> {
+/** Files of a multipart/form-data body (enough for WLED's /upload: parts with a filename). */
+export function parseMultipart(body: Buffer, contentType: string): FakeWledUpload[] {
+  const m = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType);
+  const boundary = m?.[1] ?? m?.[2];
+  if (!boundary) return [];
+  const out: FakeWledUpload[] = [];
+  for (const part of body.toString('latin1').split(`--${boundary}`)) {
+    const split = part.indexOf('\r\n\r\n');
+    if (split < 0) continue;
+    const name = /filename="([^"]*)"/i.exec(part.slice(0, split))?.[1];
+    if (name === undefined) continue;
+    const content = Buffer.from(part.slice(split + 4).replace(/\r\n$/, ''), 'latin1').toString('utf8');
+    out.push({ name: name.replace(/^\//, ''), content });
+  }
+  return out;
+}
+
+function readBuffer(req: http.IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    let data = '';
-    req.setEncoding('utf8');
-    req.on('data', (chunk: string) => (data += chunk));
-    req.on('end', () => resolve(data));
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
 }
 
-export async function startFakeWled(opts: { port?: number; host?: string } = {}): Promise<FakeWled> {
+export async function startFakeWled(opts: FakeWledOptions = {}): Promise<FakeWled> {
   const bindHost = opts.host ?? '127.0.0.1';
+  const ver = opts.ver ?? '0.15.0';
+  const palettes = opts.palettes ?? WLED_PALETTES;
   const fake: FakeWled = {
     port: 0,
     host: '',
-    state: initialState(),
+    state: initialState(opts.segments),
     posts: [],
+    uploads: [],
+    files: new Map(),
+    requests: [],
+    down: false,
     close: () => Promise.resolve(),
+  };
+  // Custom palettes load from palette0.json upwards and stop at the first missing file (as on WLED 0.14+).
+  const customPalettes = () => {
+    let n = 0;
+    while (n < 10 && fake.files.has(`palette${n}.json`)) n++;
+    return n;
   };
 
   const info = () => ({
-    ver: '0.15.0',
+    ver,
     vid: 2412100,
-    leds: { count: 60, rgbw: false, cct: false, pwr: 0, fps: 42, maxpwr: 850, maxseg: 32 },
+    leds: { count: 60 * fake.state.seg.length, rgbw: opts.rgbw ?? false, cct: opts.cct ?? false, pwr: 0, fps: 42, maxpwr: 850, maxseg: 32 },
     name: 'TV Strip',
     udpport: 21324,
     live: false,
     fxcount: WLED_EFFECTS.length,
-    palcount: WLED_PALETTES.length,
+    palcount: palettes.length,
+    ...(versionAtLeast(ver, 0, 14) ? { cpalcount: customPalettes() } : {}),
     arch: 'esp32',
     brand: 'WLED',
     product: 'FOSS',
@@ -99,15 +161,20 @@ export async function startFakeWled(opts: { port?: number; host?: string } = {})
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
+    if (fake.down) {
+      req.socket.destroy();
+      return;
+    }
+    fake.requests.push(`${req.method} ${url.pathname}`);
     const send = (code: number, body: unknown) => {
       res.writeHead(code, { 'content-type': 'application/json' });
       res.end(JSON.stringify(body));
     };
     if (url.pathname === '/json/state' && req.method === 'GET') return send(200, fake.state);
     if ((url.pathname === '/json/state' || url.pathname === '/json') && req.method === 'POST') {
-      readBody(req)
+      readBuffer(req)
         .then((raw) => {
-          const body = JSON.parse(raw || '{}') as Record<string, unknown>;
+          const body = JSON.parse(raw.toString('utf8') || '{}') as Record<string, unknown>;
           fake.posts.push(body);
           applyPatch(fake.state, body);
           fake.onChange?.(fake.state);
@@ -116,11 +183,31 @@ export async function startFakeWled(opts: { port?: number; host?: string } = {})
         .catch(() => send(400, { error: 9 }));
       return;
     }
+    if (url.pathname === '/upload' && req.method === 'POST') {
+      readBuffer(req)
+        .then((raw) => {
+          const files = parseMultipart(raw, String(req.headers['content-type'] ?? ''));
+          if (!files.length) return send(400, { error: 'no file' });
+          for (const f of files) {
+            fake.uploads.push(f);
+            fake.files.set(f.name, f.content);
+          }
+          res.writeHead(200, { 'content-type': 'text/plain' });
+          res.end('File Uploaded!');
+        })
+        .catch(() => send(500, { error: 'upload failed' }));
+      return;
+    }
+    const file = req.method === 'GET' ? fake.files.get(url.pathname.slice(1)) : undefined;
+    if (file !== undefined) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(file);
+      return;
+    }
     if (url.pathname === '/json/info') return send(200, info());
     if (url.pathname === '/json/eff') return send(200, WLED_EFFECTS);
-    if (url.pathname === '/json/pal') return send(200, WLED_PALETTES);
-    if (url.pathname === '/json' && req.method === 'GET')
-      return send(200, { state: fake.state, info: info(), effects: WLED_EFFECTS, palettes: WLED_PALETTES });
+    if (url.pathname === '/json/pal') return send(200, palettes);
+    if (url.pathname === '/json' && req.method === 'GET') return send(200, { state: fake.state, info: info(), effects: WLED_EFFECTS, palettes });
     send(404, { error: 'not found' });
   });
 

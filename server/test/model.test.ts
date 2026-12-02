@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildDemoHouse } from '../../test/fake-ha/src/fixture.js';
-import { builtinRegistry, type DriverContext } from '../src/drivers/index.js';
+import { builtinRegistry, PRIORITY, type DriverContext } from '../src/drivers/index.js';
 import type { HaState } from '../src/ha-types.js';
 import { diffLight, guessIcon, Live } from '../src/live.js';
 import { buildModel, OTHER_ROOM_ID } from '../src/model.js';
@@ -89,7 +89,7 @@ describe('Live wire view', () => {
     expect(live.light('light.bedroom_ceiling')).toMatchObject({ kind: 'onoff', mode: 'onoff', brightness: 1 });
     expect(live.light('light.porch_lantern')).toMatchObject({ kind: 'bulb', mode: 'white', caps: { colour: false, white: false, brightness: true } });
     expect(live.light('light.living_room_lamps')).toMatchObject({ driver: 'group', members: ['light.living_room_standing_lamp', 'light.living_room_reading_lamp'] });
-    expect(live.light('light.tv_strip')).toMatchObject({ driver: 'ha-light', kind: 'bulb' });
+    expect(live.light('light.tv_strip')).toMatchObject({ driver: 'wled', kind: 'bulb' });
   });
 
   it('builds the snapshot: rooms, scenes (colours from members), sun', () => {
@@ -167,7 +167,7 @@ describe('Live wire view', () => {
       match: (l) => l.platform === 'wled',
       caps: () => ({ colour: true, white: false, brightness: true, maxStops: 3 }),
       apply: async () => {},
-    });
+    }, PRIORITY.user);
     const live = new Live({ drivers, ctx: () => ({}) as DriverContext, settings: defaultSettings, stops: () => ({ 'light.tv_strip': [[0, 1], [120, 1]] }) });
     live.setStates(new Map(house.states.map((s) => [s.entity_id, s])), []);
     live.setRegistry(house);
