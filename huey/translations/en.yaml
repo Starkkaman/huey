@@ -1,4 +1,6 @@
 configuration:
   log_level:
     name: Log level
-    description: How much the add-on writes to its log.
+    description: >-
+      How much Huey writes to the add-on log: trace and debug for troubleshooting, info for normal use,
+      warning or error to keep it quiet.

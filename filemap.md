@@ -1,7 +1,7 @@
 # filemap
 
 CLAUDE.md — agent rules (short)
-README.md — project stub + dev commands
+README.md — what Huey is, screenshots, install button + steps, requirements, features, privacy, dev, releases (GHCR visibility), licence
 LICENSE — MIT
 docs/SPEC.md — what Huey is and how it works
 docs/PLAN.md — task list and status
@@ -13,15 +13,16 @@ tsconfig.base.json — shared TS options
 eslint.config.js — flat config (typescript-eslint)
 vitest.config.ts — unit tests: server/test, test/fake-ha/test
 repository.yaml — HA add-on repository manifest
-.github/workflows/ci.yml — lint, type-check, test, build, privacy check
+.github/workflows/ci.yml — lint, type-check, unit tests, build, privacy check; UI tests (Playwright); amd64 image build (no push)
+.github/workflows/release.yml — on tag v*: amd64 + aarch64 images (QEMU, build-push-action) → ghcr.io/starkkaman/huey-<arch>:<version> + :latest
 
 huey/ — the Supervisor add-on
-  config.yaml — add-on manifest (ingress 8099, panel, options/schema, GHCR image)
+  config.yaml — add-on manifest (ingress 8099, panel, watchdog /api/health, options/schema, GHCR image)
   build.yaml — base image per arch
-  Dockerfile — build context = repo root; builds server + web, runs run.sh
+  Dockerfile — build context = repo root; stages: build (npm ci + build), deps (server prod deps), runtime (HA base + nodejs); io.hass.* labels
   run.sh — reads /data/options.json, starts node server/dist/index.js
   DOCS.md, CHANGELOG.md, translations/en.yaml — add-on store texts
-  icon.png, logo.png — generated colour wheel (tools/make-icons.mjs)
+  icon.png (128x128), logo.png (250x100) — hue ring + cream centre + three pucks (tools/make-icons.mjs)
 
 server/ — Node 22 + TS (ws, yaml)
   src/index.ts — entry: env (HUEY_HA_URL/HUEY_HA_TOKEN or Supervisor), starts the app
@@ -109,7 +110,10 @@ test/ui/ — Playwright UI tests vs the dev stack (run: pw-node --test test/ui/u
 
 tools/dev.mjs — npm run dev: fake HA + server (tsx watch) + Vite
 tools/privacy-check.sh — denylist + generic pattern scan of tree and git history
-tools/make-icons.mjs — regenerates huey/icon.png and huey/logo.png
+tools/make-icons.mjs — draws huey/icon.png and huey/logo.png in Chromium (pw-node / Playwright)
+tools/screenshots.mjs — starts the dev stack (Demo House) and captures docs/screenshots/*.png (≤ 300 KB each)
 docs/PROTOCOL.md — browser⇄server websocket messages (contract for server/ and web/)
+docs/CONTRIBUTING.md — dev setup with the fake HA, tests, UI tests, screenshots, privacy check
+docs/screenshots/ — README screenshots of the Demo House: phone, kiosk, desktop, wizard, effects
 docs/DRIVERS.md — user drivers: folder, YAML reference, templating, JS drivers, testing, troubleshooting
 examples/drivers/ — example user drivers (esphome-pixels.yaml, mqtt-pixels.yaml, hyperion-or-custom.mjs) + README

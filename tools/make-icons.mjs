@@ -1,76 +1,77 @@
 #!/usr/bin/env node
-// Draws the placeholder add-on icon (256x256) and logo (250x100): a colour wheel, hue by angle and
-// saturation by radius, with an antialiased edge. No third-party art. Run: node tools/make-icons.mjs
-import { writeFileSync } from 'node:fs';
+// Draws the add-on icon and logo in Chromium (canvas), no third-party art:
+//   huey/icon.png  128x128 — the mark: hue ring, cream centre, three pucks (a triad) in the house look
+//   huey/logo.png  250x100 — the mark + "Huey" set in the bundled Jost font (SIL OFL)
+// Run: pw-node tools/make-icons.mjs   (Playwright from pw-node's NODE_PATH, or any install with `playwright`)
+/* global document */
+import { readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deflateSync } from 'node:zlib';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
 
-const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
-  let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  return c >>> 0;
-});
-function crc32(buf) {
-  let c = 0xffffffff;
-  for (const b of buf) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-function chunk(type, data) {
-  const len = Buffer.alloc(4);
-  len.writeUInt32BE(data.length);
-  const td = Buffer.concat([Buffer.from(type, 'ascii'), data]);
-  const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(td));
-  return Buffer.concat([len, td, crc]);
-}
-function png(w, h, rgba) {
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(w, 0);
-  ihdr.writeUInt32BE(h, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // RGBA
-  const raw = Buffer.alloc((w * 4 + 1) * h);
-  for (let y = 0; y < h; y++) {
-    raw[y * (w * 4 + 1)] = 0;
-    rgba.copy(raw, y * (w * 4 + 1) + 1, y * w * 4, (y + 1) * w * 4);
-  }
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk('IHDR', ihdr),
-    chunk('IDAT', deflateSync(raw, { level: 9 })),
-    chunk('IEND', Buffer.alloc(0)),
-  ]);
-}
-function hsv(h, s, v) {
-  const f = (n) => {
-    const k = (n + h / 60) % 6;
-    return v - v * s * Math.max(0, Math.min(k, 4 - k, 1));
-  };
-  return [f(5), f(3), f(1)];
-}
-function wheel(w, h, cx, cy, r) {
-  const buf = Buffer.alloc(w * h * 4);
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
-      const dx = x + 0.5 - cx;
-      const dy = y + 0.5 - cy;
-      const d = Math.hypot(dx, dy);
-      const alpha = Math.max(0, Math.min(1, r - d + 0.5));
-      if (alpha <= 0) continue;
-      const hue = ((Math.atan2(dy, dx) * 180) / Math.PI + 360 + 90) % 360;
-      const [rr, gg, bb] = hsv(hue, Math.min(1, d / (r * 0.92)), 1);
-      const i = (y * w + x) * 4;
-      buf[i] = Math.round(rr * 255);
-      buf[i + 1] = Math.round(gg * 255);
-      buf[i + 2] = Math.round(bb * 255);
-      buf[i + 3] = Math.round(alpha * 255);
+const font = `data:font/woff2;base64,${readFileSync(path.join(root, 'web/public/fonts/jost-var-latin.woff2')).toString('base64')}`;
+
+const html = `<!doctype html><html><head><style>
+@font-face{font-family:Jost;src:url(${font}) format('woff2');font-weight:100 900}
+html,body{margin:0;background:transparent}
+</style></head><body><canvas id="c"></canvas></body></html>`;
+
+// Runs in the page: draws the mark centred at (cx, cy) with outer radius r.
+function draw({ w, h, scale, marks, text }) {
+  const c = document.getElementById('c');
+  c.width = w * scale; c.height = h * scale;
+  const g = c.getContext('2d');
+  g.scale(scale, scale);
+  const INK = '#19202e', CREAM = '#f9f7f2', GROUND = '#efebe2';
+  const hsl = (deg) => `hsl(${deg} 92% 55%)`;
+  for (const { cx, cy, r } of marks) {
+    const ringW = r * 0.34;
+    // soft drop shadow under the whole mark
+    g.save(); g.shadowColor = 'rgba(25,32,46,.28)'; g.shadowBlur = r * 0.12; g.shadowOffsetY = r * 0.04;
+    g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.fillStyle = CREAM; g.fill(); g.restore();
+    // hue ring (red at the top, clockwise)
+    const cg = g.createConicGradient(-Math.PI / 2, cx, cy);
+    for (let i = 0; i <= 12; i++) cg.addColorStop(i / 12, hsl(i * 30));
+    g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.arc(cx, cy, r - ringW, 0, Math.PI * 2, true);
+    g.fillStyle = cg; g.fill('evenodd');
+    // cream centre with a faint warm-to-cool white wash (the colour-temperature disc)
+    const inner = r - ringW - r * 0.03;
+    const lg = g.createLinearGradient(cx - inner, cy, cx + inner, cy);
+    lg.addColorStop(0, '#fbe6c4'); lg.addColorStop(0.5, CREAM); lg.addColorStop(1, '#e6eef9');
+    g.beginPath(); g.arc(cx, cy, inner, 0, Math.PI * 2); g.fillStyle = lg; g.fill();
+    // three pucks (a triad) on the ring: own colour, cream rim, ink outline
+    const pr = r * 0.17, pathR = r - ringW / 2;
+    for (const deg of [20, 140, 260]) {
+      const a = ((deg - 90) * Math.PI) / 180, x = cx + pathR * Math.cos(a), y = cy + pathR * Math.sin(a);
+      g.save(); g.shadowColor = 'rgba(25,32,46,.35)'; g.shadowBlur = pr * 0.6; g.shadowOffsetY = pr * 0.2;
+      g.beginPath(); g.arc(x, y, pr + pr * 0.14, 0, Math.PI * 2); g.fillStyle = INK; g.fill(); g.restore();
+      g.beginPath(); g.arc(x, y, pr, 0, Math.PI * 2); g.fillStyle = GROUND; g.fill();
+      g.beginPath(); g.arc(x, y, pr * 0.66, 0, Math.PI * 2); g.fillStyle = hsl(deg); g.fill();
     }
-  return buf;
+  }
+  if (text) {
+    g.fillStyle = INK; g.textBaseline = 'middle';
+    g.font = `500 ${text.size}px Jost`; g.fillText(text.s, text.x, text.y);
+  }
+  return c.toDataURL('image/png');
 }
 
-writeFileSync(path.join(root, 'huey/icon.png'), png(256, 256, wheel(256, 256, 128, 128, 120)));
-writeFileSync(path.join(root, 'huey/logo.png'), png(250, 100, wheel(250, 100, 125, 50, 46)));
-console.log('wrote huey/icon.png and huey/logo.png');
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage();
+  await page.setContent(html);
+  await page.evaluate(async () => { await document.fonts.load('500 40px Jost'); });
+  const out = [
+    ['huey/icon.png', { w: 128, h: 128, scale: 1, marks: [{ cx: 64, cy: 64, r: 58 }] }],
+    ['huey/logo.png', { w: 250, h: 100, scale: 1, marks: [{ cx: 50, cy: 50, r: 42 }], text: { s: 'Huey', x: 106, y: 52, size: 54 } }],
+  ];
+  for (const [file, opts] of out) {
+    const url = await page.evaluate(draw, opts);
+    writeFileSync(path.join(root, file), Buffer.from(url.split(',')[1], 'base64'));
+    console.log('wrote', file);
+  }
+} finally { await browser.close(); }
