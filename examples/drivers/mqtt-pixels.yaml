@@ -1,0 +1,31 @@
+# Huey YAML driver: a pixel controller that listens on MQTT for JSON commands.
+# Huey publishes with Home Assistant's mqtt.publish service, so the MQTT integration must be set up in HA.
+# The payload shape below is an example; use whatever your controller expects (docs/DRIVERS.md).
+id: mqtt-pixels
+name: MQTT pixel controller
+match:
+  entities: [light.shelf_pixels]      # the HA light that shows the controller's state
+kind: strip
+caps: { colour: true, white: false, brightness: true, max_stops: 4, effects: [Rainbow, Chase] }
+min_interval_ms: 100
+actions:
+  set_colour:
+    mqtt:
+      topic: "pixels/{{ object_id }}/set"
+      payload: { state: "ON", rgb: "{{ rgb }}", brightness: "{{ b255 }}", transition: "{{ transition }}" }
+  set_brightness:
+    mqtt:
+      topic: "pixels/{{ object_id }}/set"
+      payload: { state: "ON", brightness: "{{ b255 }}", transition: "{{ transition }}" }
+  set_gradient:
+    mqtt:
+      topic: "pixels/{{ object_id }}/set"
+      payload: { state: "ON", gradient: "{{ stops_rgb }}", brightness: "{{ b255 }}" }
+  effect:
+    mqtt:
+      topic: "pixels/{{ object_id }}/set"
+      payload: { state: "ON", effect: "{{ effect }}", speed: "{{ speed }}", intensity: "{{ intensity }}" }
+  turn_on:
+    mqtt: { topic: "pixels/{{ object_id }}/set", payload: { state: "ON" } }
+  turn_off:
+    mqtt: { topic: "pixels/{{ object_id }}/set", payload: { state: "OFF" } }

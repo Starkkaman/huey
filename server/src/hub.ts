@@ -6,7 +6,7 @@ import type { EffectRegistry } from './effects.js';
 import type { RateLimiter, Clock } from './limiter.js';
 import type { Live } from './live.js';
 import { log } from './log.js';
-import type { EffectParams, Hs, LightPatch, ServerMessage, Settings } from './protocol.js';
+import type { DriverStatus, EffectParams, Hs, LightPatch, ServerMessage, Settings } from './protocol.js';
 import { applySettingsPatch, MAX_STOPS, parseHs, SettingsError } from './settings.js';
 import type { Store } from './store.js';
 
@@ -24,6 +24,8 @@ export interface HubDeps {
   store: Store;
   callService(domain: string, service: string, data?: Record<string, unknown>, target?: Record<string, unknown>): Promise<unknown>;
   clock: Clock;
+  /** User drivers (absent when no drivers folder is configured). */
+  drivers?: { status(): DriverStatus[]; load(): Promise<unknown> };
 }
 
 class BadRequest extends Error {}
@@ -103,7 +105,7 @@ export class Hub {
   attach(ws: WebSocket) {
     this.browsers.add(ws);
     ws.on('close', () => this.browsers.delete(ws));
-    this.send(ws, { type: 'hello', version: VERSION, settings: this.settings, wizardDone: this.settings.wizardDone });
+    this.send(ws, { type: 'hello', version: VERSION, settings: this.settings, wizardDone: this.settings.wizardDone, drivers: this.driverStatus() });
     this.send(ws, { type: 'snapshot', ...this.d.live.snapshot(this.d.effects.list()) });
     ws.on('message', (raw) => {
       let msg: unknown;
@@ -122,6 +124,16 @@ export class Hub {
     if (now - (this.lastToast.get(text) ?? -Infinity) < TOAST_REPEAT_MS) return;
     this.lastToast.set(text, now);
     this.broadcast({ type: 'toast', text, kind });
+  }
+
+  /** User driver status changed (e.g. a runtime error): resend settings + drivers to everyone. */
+  driversChanged() {
+    if (this.closed) return;
+    queueMicrotask(() => this.broadcast({ type: 'settings', settings: this.settings, drivers: this.driverStatus() }));
+  }
+
+  private driverStatus(): DriverStatus[] {
+    return this.d.drivers?.status() ?? [];
   }
 
   close() {
@@ -267,6 +279,13 @@ export class Hub {
         await this.testBlink(lightId!);
         return;
       }
+      case 'driversReload': {
+        if (!this.d.drivers) throw new BadRequest('user drivers are not enabled (no drivers folder)');
+        await this.d.drivers.load();
+        live.refresh();
+        this.broadcast({ type: 'settings', settings: this.settings, drivers: this.driverStatus() });
+        return;
+      }
       case 'effectStart': {
         const effect = str(msg.effect, 'effect');
         const ids = this.knownLights(msg.lightIds);
@@ -298,7 +317,7 @@ export class Hub {
 
   private async saveSettings(next: Settings) {
     await this.d.store.update({ settings: next });
-    this.broadcast({ type: 'settings', settings: next });
+    this.broadcast({ type: 'settings', settings: next, drivers: this.driverStatus() });
     this.d.live.refresh();
   }
 

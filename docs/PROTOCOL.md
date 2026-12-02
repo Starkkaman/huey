@@ -4,11 +4,12 @@ Every message is `{ "type": "...", ... }`. Client → server messages may carry 
 `{ "type": "result", "id", "ok": true|false, "error"? }`.
 
 ## Server → client
-- `hello` `{ version, settings, wizardDone }` — first message.
+- `hello` `{ version, settings, wizardDone, drivers: DriverStatus[] }` — first message.
 - `snapshot` `{ rooms: Room[], lights: Light[], scenes: Scene[], sources: ColourSource[], sun: "day"|"night", effects: EffectState[] }`
 - `lights` `{ lights: LightPatch[] }` — partial updates (id + changed fields), batched ≤ 10/s.
 - `effects` `{ effects: EffectState[] }` — whenever a run starts/stops/changes.
-- `settings` `{ settings }` — after any change.
+- `settings` `{ settings, drivers: DriverStatus[] }` — after any change (also after `driversReload` and when a user
+  driver records a new error).
 - `toast` `{ text, kind: "info"|"error" }` — e.g. a driver error.
 
 ```ts
@@ -30,6 +31,8 @@ type Light = {
 type Scene = { id: string; name: string; colours: string[] };
 type ColourSource = { id: string; name: string; kind: "sensor" | "artwork"; entityId: string };
 type EffectState = { runId: string; effect: string; lightIds: string[]; params: Record<string, number|string|boolean>; native?: boolean };
+// One user driver file (docs/DRIVERS.md), in filename order. ok = loaded; error = load error or last runtime error.
+type DriverStatus = { id: string; file: string; ok: boolean; error?: string; lights: string[] };
 ```
 
 ## Client → server
@@ -44,6 +47,8 @@ type EffectState = { runId: string; effect: string; lightIds: string[]; params: 
 - `scene` `{ sceneId }` · `sceneSave` `{ name, lightIds? }`
 - `settings` `{ patch }` · `wizardDone` `{}`
 - `test` `{ lightId }` — blink once (driver test).
+- `driversReload` `{}` — reload the user drivers folder; answered after the reload, followed by a `settings`
+  broadcast with the new `drivers` list.
 
 Notes: the client predicts locally during drags; server state arriving via `lights` wins after 1.5 s of no input on
 that light. A light controlled by a running effect leaves the effect when the client sends a direct `set`/`setMany`
@@ -85,3 +90,9 @@ app may `import type` them).
   `rateLimits.lights[id]` ?? `rateLimits.drivers[driver]` ?? driver default (400 ms). Commands without a transition
   get one of about the interval. Failed calls become an error `toast` (same text at most once per 5 s).
 - In the add-on, HTTP and `/api/ws` only accept the Supervisor ingress proxy (and loopback); others get 403.
+- User drivers (docs/DRIVERS.md) load from `$HUEY_DRIVERS` (default `/config/drivers`, the add-on config folder)
+  at start and on `driversReload`; they match before the built-ins, first match wins in filename order, and a
+  light's `driver` is the user driver id. `drivers` lists only user drivers (`[]` when there are none).
+  `driversReload` without a drivers folder configured (tests only) answers `ok: false`. Load errors and
+  `match`/`caps` errors also come as an error `toast` (`Driver <file>: <error>`); `apply` errors come as the
+  usual command-failed toast.

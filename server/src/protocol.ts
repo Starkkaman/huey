@@ -97,6 +97,16 @@ export interface Settings {
   palettes: Palette[];
 }
 
+/** One user driver file (docs/DRIVERS.md). ok = loaded; error = load error or the last runtime error. */
+export interface DriverStatus {
+  id: string;
+  file: string;
+  ok: boolean;
+  error?: string;
+  /** Lights this driver owns now. */
+  lights: string[];
+}
+
 export interface Snapshot {
   rooms: Room[];
   lights: Light[];
@@ -107,11 +117,11 @@ export interface Snapshot {
 }
 
 export type ServerMessage =
-  | { type: 'hello'; version: string; settings: Settings; wizardDone: boolean }
+  | { type: 'hello'; version: string; settings: Settings; wizardDone: boolean; drivers: DriverStatus[] }
   | ({ type: 'snapshot' } & Snapshot)
   | { type: 'lights'; lights: LightPatch[] }
   | { type: 'effects'; effects: EffectState[] }
-  | { type: 'settings'; settings: Settings }
+  | { type: 'settings'; settings: Settings; drivers: DriverStatus[] }
   | { type: 'toast'; text: string; kind: 'info' | 'error' }
   | { type: 'result'; id: number | string; ok: boolean; error?: string; runId?: string };
 
@@ -138,5 +148,6 @@ export type ClientMessage = WithId<
   | { type: 'settings'; patch: Partial<Settings> }
   | { type: 'wizardDone' }
   | { type: 'test'; lightId: string }
+  | { type: 'driversReload' }
   | { type: 'ping' }
 >;

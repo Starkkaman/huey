@@ -3,6 +3,7 @@
 // For development: HUEY_HA_URL / HUEY_HA_TOKEN override (e.g. the fake HA).
 import { fileURLToPath } from 'node:url';
 import { startApp } from './app.js';
+import { DEFAULT_DRIVERS_DIR } from './drivers/user/index.js';
 import { log } from './log.js';
 import { dataDir } from './store.js';
 
@@ -17,6 +18,8 @@ const app = await startApp({
   // server/dist/index.js (or server/src/index.ts in dev) → web/dist
   webDir: process.env.HUEY_WEB_DIR ?? fileURLToPath(new URL('../../web/dist', import.meta.url)),
   dataDir: dataDir(),
+  // The add-on's public config folder (addon_config map) is /config inside the container.
+  driversDir: process.env.HUEY_DRIVERS || DEFAULT_DRIVERS_DIR,
   // Production (add-on, SUPERVISOR_TOKEN set): only the Supervisor ingress proxy may connect.
   // Development (no Supervisor, or HUEY_DEV=1): anyone.
   dev: process.env.HUEY_DEV === '1' || !process.env.SUPERVISOR_TOKEN,

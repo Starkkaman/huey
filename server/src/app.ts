@@ -7,8 +7,10 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { builtinRegistry, type DriverContext, type DriverRegistry } from './drivers/index.js';
+import { UserDrivers } from './drivers/user/index.js';
 import { EffectRegistry } from './effects.js';
 import { HaClient } from './ha.js';
+import type { HaState } from './ha-types.js';
 import { Hub } from './hub.js';
 import { requestAllowed } from './ingress.js';
 import { RateLimiter, systemClock, type Clock } from './limiter.js';
@@ -30,6 +32,10 @@ export interface AppOptions {
   clock?: Clock;
   /** Custom driver registry (defaults to the built-ins). */
   drivers?: DriverRegistry;
+  /** User drivers folder (*.yaml, *.mjs); none loaded when absent. */
+  driversDir?: string;
+  /** JS user driver apply() timeout in ms (default 5000). */
+  driverTimeoutMs?: number;
 }
 
 export interface App {
@@ -40,6 +46,7 @@ export interface App {
   limiter: RateLimiter;
   effects: EffectRegistry;
   drivers: DriverRegistry;
+  userDrivers: UserDrivers | null;
   close(): Promise<void>;
 }
 
@@ -129,7 +136,29 @@ export async function startApp(opts: AppOptions): Promise<App> {
       hub.toast(`${name}: ${err.message}`);
     },
   });
-  const hub: Hub = new Hub({ live, limiter, effects, store, clock, callService: (d, s, data, target) => ha.callService(d, s, data, target) });
+  let states = new Map<string, HaState>();
+  const userDrivers = opts.driversDir
+    ? new UserDrivers({
+        dir: opts.driversDir,
+        registry: drivers,
+        host: { settings: () => store.data.settings, state: (id) => states.get(id) },
+        lightsFor: (driverId) => live.lightIds().filter((id) => live.driverFor(id)?.id === driverId),
+        onToast: (text) => hub.toast(text),
+        onChange: () => hub.driversChanged(),
+        ...(opts.driverTimeoutMs !== undefined ? { timeoutMs: opts.driverTimeoutMs } : {}),
+      })
+    : null;
+  const hub: Hub = new Hub({
+    live,
+    limiter,
+    effects,
+    store,
+    clock,
+    callService: (d, s, data, target) => ha.callService(d, s, data, target),
+    ...(userDrivers ? { drivers: userDrivers } : {}),
+  });
+  // User drivers match before the built-ins; load them before the first model build.
+  if (userDrivers) await userDrivers.load();
 
   let registryTimer: NodeJS.Timeout | null = null;
   const loadRegistry = async () => {
@@ -158,7 +187,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
   ha.on('auth_invalid', (err: Error) => log.error(`Home Assistant rejected the token: ${err.message}`));
   ha.on('error', (err: Error) => log.debug(`HA socket error: ${err.message}`));
 
-  await ha.subscribeEntities((all, changed) => live.setStates(all, changed));
+  await ha.subscribeEntities((all, changed) => {
+    states = all;
+    live.setStates(all, changed);
+  });
   for (const ev of REGISTRY_EVENTS) await ha.subscribeEvents(ev, reloadRegistrySoon);
 
   const server = http.createServer((req, res) => {
@@ -202,6 +234,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     limiter,
     effects,
     drivers,
+    userDrivers,
     close: async () => {
       if (registryTimer) clearTimeout(registryTimer);
       limiter.close();
