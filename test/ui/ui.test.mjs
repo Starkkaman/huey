@@ -28,12 +28,14 @@ async function waitFor(fn, ms = 5000, what = 'condition') {
   }
 }
 const wsOpen = (url) => new Promise((res, rej) => { const s = new WS(url); s.once('open', () => res(s)); s.once('error', rej); });
-/** A side connection to the Huey server: sends msg (if any), returns { hello, result }. */
+/** A side connection to the Huey server: sends msg (if any), returns { hello, result }. The listener goes on before
+ *  `open`: the server's hello can arrive in the same tick. */
 async function huey(msg) {
-  const s = await wsOpen(`ws://127.0.0.1:${stack.ports.server}/api/ws`);
+  const s = new WS(`ws://127.0.0.1:${stack.ports.server}/api/ws`);
   try {
     return await new Promise((res, rej) => {
       const out = {}; const t = setTimeout(() => rej(new Error('no answer from the server')), 5000);
+      s.once('error', rej);
       s.on('message', (d) => {
         const m = JSON.parse(String(d));
         if (m.type === 'hello') { out.hello = m; if (!msg) { clearTimeout(t); res(out); } else s.send(JSON.stringify({ ...msg, id: 1 })); }
