@@ -1,6 +1,8 @@
-// Fake WLED JSON API: /json/state (GET/POST), /json/info, /json/eff, /json/pal, /upload (multipart file upload,
-// e.g. custom palette files palette0..9.json) and GET of uploaded files. Options: firmware version, segment
-// count, palette list, white support; `down` makes every request fail like an unreachable host.
+// Fake WLED JSON API: /json/state (GET/POST), /json/info, /json/eff, /json/pal, /json/palx?page=N (8 per page),
+// /json/fxdata, /upload (multipart file upload, e.g. custom palette files palette0..9.json) and GET of uploaded
+// files. Options: firmware version, segment count, palette list, white support, custom palette ids (`paletteIds`:
+// "legacy" 255 - N as on 0.14/0.15, or "wled16" 200 + N with unknown palette ids answered as 0); `down` makes
+// every request fail like an unreachable host.
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -16,6 +18,12 @@ export interface WledSegment {
   sx: number;
   ix: number;
   pal: number;
+  c1?: number;
+  c2?: number;
+  c3?: number;
+  o1?: boolean;
+  o2?: boolean;
+  o3?: boolean;
 }
 
 export interface WledState {
@@ -26,6 +34,8 @@ export interface WledState {
 }
 
 export const WLED_EFFECTS = ['Solid', 'Blink', 'Breathe', 'Wipe', 'Wipe Random', 'Random Colors', 'Sweep', 'Dynamic', 'Colorloop', 'Rainbow', 'RSVD', 'Palette', 'Fire 2012', 'Pacifica', 'Aurora'];
+/** /json/fxdata entry of the "Palette" effect (as on WLED 16); the other effects get "". */
+export const WLED_PALETTE_FXDATA = 'Shift,Size,Rotation,,,Animate Shift,Animate Rotation,Anamorphic;;!;12;ix=112,c1=0,o1=1,o2=0,o3=1';
 export const WLED_PALETTES = ['Default', '* Random Cycle', '* Color 1', '* Colors 1&2', '* Color Gradient', '* Colors Only', 'Party', 'Cloud', 'Lava', 'Ocean'];
 
 export interface FakeWledOptions {
@@ -43,6 +53,9 @@ export interface FakeWledOptions {
   /** Start every segment on a 3-colour gradient ("Palette" effect, speed 0, "* Color Gradient") instead of a solid
    * colour (dev and UI stacks: a strip that shows 3 stops when read back). */
   gradient?: boolean;
+  /** Custom palette ids: "legacy" (255 - N, WLED 0.14/0.15) or "wled16" (200 + N; a `pal` that is neither a
+   * built-in nor a loaded custom palette is answered as 0). Default: "wled16" from version 16, else "legacy". */
+  paletteIds?: 'legacy' | 'wled16';
 }
 
 export interface FakeWledUpload {
@@ -87,7 +100,7 @@ function versionAtLeast(ver: string, major: number, minor: number): boolean {
   return a > major || (a === major && b >= minor);
 }
 
-function applyPatch(state: WledState, body: Record<string, unknown>): void {
+function applyPatch(state: WledState, body: Record<string, unknown>, validPal: (pal: number) => boolean = () => true): void {
   if (typeof body.on === 'boolean') state.on = body.on;
   else if (body.on === 't') state.on = !state.on;
   if (typeof body.bri === 'number') state.bri = Math.max(0, Math.min(255, body.bri));
@@ -97,9 +110,10 @@ function applyPatch(state: WledState, body: Record<string, unknown>): void {
       const id = typeof patch.id === 'number' ? patch.id : i;
       const seg = state.seg.find((s) => s.id === id);
       if (!seg) return;
-      for (const key of ['on', 'bri', 'col', 'fx', 'sx', 'ix', 'pal'] as const) {
+      for (const key of ['on', 'bri', 'col', 'fx', 'sx', 'ix', 'pal', 'c1', 'c2', 'c3', 'o1', 'o2', 'o3'] as const) {
         if (patch[key] !== undefined) (seg as unknown as Record<string, unknown>)[key] = patch[key];
       }
+      if (typeof patch.pal === 'number' && !validPal(patch.pal)) seg.pal = 0;
     });
   }
 }
@@ -134,6 +148,7 @@ export async function startFakeWled(opts: FakeWledOptions = {}): Promise<FakeWle
   const bindHost = opts.host ?? '127.0.0.1';
   const ver = opts.ver ?? '0.15.0';
   const palettes = opts.palettes ?? WLED_PALETTES;
+  const style = opts.paletteIds ?? (versionAtLeast(ver, 16, 0) ? 'wled16' : 'legacy');
   const fake: FakeWled = {
     port: 0,
     host: '',
@@ -150,6 +165,29 @@ export async function startFakeWled(opts: FakeWledOptions = {}): Promise<FakeWle
     let n = 0;
     while (n < 10 && fake.files.has(`palette${n}.json`)) n++;
     return n;
+  };
+  const customId = (n: number) => (style === 'wled16' ? 200 + n : 255 - n);
+  const validPal = (pal: number) => {
+    if (style === 'legacy' || pal < palettes.length) return true;
+    for (let n = 0; n < customPalettes(); n++) if (customId(n) === pal) return true;
+    return false;
+  };
+  /** /json/palx page: built-ins as two-stop gradients, then custom palettes (ids per style) with their file stops. */
+  const palx = (page: number) => {
+    const entries: [number, unknown][] = palettes.map((_, i) => [i, [[0, (i * 25) % 256, 0, 0], [255, 0, 0, (i * 25) % 256]]]);
+    for (let n = 0; n < customPalettes(); n++) {
+      let stops: number[][] = [];
+      try {
+        const p = (JSON.parse(fake.files.get(`palette${n}.json`) ?? '{}') as { palette?: number[] }).palette ?? [];
+        for (let i = 0; i + 3 < p.length; i += 4) stops.push(p.slice(i, i + 4));
+      } catch {
+        stops = [];
+      }
+      entries.push([customId(n), stops]);
+    }
+    const m = Math.max(0, Math.ceil(entries.length / 8) - 1);
+    const at = Math.min(Math.max(0, page), m) * 8;
+    return { m, p: Object.fromEntries(entries.slice(at, at + 8).map(([id, v]) => [String(id), v])) };
   };
 
   const info = () => ({
@@ -185,7 +223,7 @@ export async function startFakeWled(opts: FakeWledOptions = {}): Promise<FakeWle
         .then((raw) => {
           const body = JSON.parse(raw.toString('utf8') || '{}') as Record<string, unknown>;
           fake.posts.push(body);
-          applyPatch(fake.state, body);
+          applyPatch(fake.state, body, validPal);
           fake.onChange?.(fake.state);
           send(200, body.v ? fake.state : { success: true });
         })
@@ -216,6 +254,8 @@ export async function startFakeWled(opts: FakeWledOptions = {}): Promise<FakeWle
     if (url.pathname === '/json/info') return send(200, info());
     if (url.pathname === '/json/eff') return send(200, WLED_EFFECTS);
     if (url.pathname === '/json/pal') return send(200, palettes);
+    if (url.pathname === '/json/palx') return send(200, palx(parseInt(url.searchParams.get('page') ?? '0', 10) || 0));
+    if (url.pathname === '/json/fxdata') return send(200, WLED_EFFECTS.map((e) => (e === 'Palette' ? WLED_PALETTE_FXDATA : '')));
     if (url.pathname === '/json' && req.method === 'GET') return send(200, { state: fake.state, info: info(), effects: WLED_EFFECTS, palettes });
     send(404, { error: 'not found' });
   });

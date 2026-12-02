@@ -1,8 +1,8 @@
 // WLED driver against the fake WLED JSON API (test/fake-ha/src/wled.ts).
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { startFakeWled, type FakeWled, type FakeWledOptions } from '../../test/fake-ha/src/wled.js';
+import { startFakeWled, WLED_PALETTE_FXDATA, type FakeWled, type FakeWledOptions } from '../../test/fake-ha/src/wled.js';
 import type { DriverContext } from '../src/drivers/index.js';
-import { FALLBACK_TOAST, hsToRgb, rgbToHs, segmentOf, WledDriver, type WledOptions } from '../src/drivers/wled.js';
+import { FALLBACK_TOAST, fxDefaults, hsToRgb, rgbToHs, segmentOf, WledDriver, type WledOptions } from '../src/drivers/wled.js';
 import { wireKind } from '../src/live.js';
 import { log } from '../src/log.js';
 import type { Light } from '../src/model.js';
@@ -86,6 +86,8 @@ async function setup(fakeOpts: FakeWledOptions = {}, lights?: (host: string) => 
 }
 
 const lastPost = (fake: FakeWled) => fake.posts.at(-1);
+/** The Palette effect, still and spread once over the strip (its /json/fxdata Size default). */
+const STILL = { sx: 0, ix: 112, c1: 0, o1: false, o2: false, o3: false };
 
 describe('wled driver: capabilities', () => {
   it('is a strip with effects and palettes once the host answered; 5 stops on 0.14+', async () => {
@@ -165,9 +167,9 @@ describe('wled driver: stops', () => {
   it('2–3 stops: segment colours + Color Gradient palette (by name) on the Palette effect', async () => {
     const { fake, driver, ctx } = await setup();
     await driver.apply({ lightId: 'light.demo_strip', stops: [RED, GREEN, BLUE] }, ctx);
-    expect(lastPost(fake)).toEqual({ seg: [{ id: 0, col: [[255, 0, 0], [0, 255, 0], [0, 0, 255]], pal: 4, fx: 11, sx: 0 }] });
+    expect(lastPost(fake)).toEqual({ seg: [{ id: 0, col: [[255, 0, 0], [0, 255, 0], [0, 0, 255]], pal: 4, fx: 11, ...STILL }] });
     await driver.apply({ lightId: 'light.demo_strip', stops: [RED, BLUE] }, ctx);
-    expect(lastPost(fake)).toEqual({ seg: [{ id: 0, col: [[255, 0, 0], [128, 0, 128], [0, 0, 255]], pal: 4, fx: 11, sx: 0 }] });
+    expect(lastPost(fake)).toEqual({ seg: [{ id: 0, col: [[255, 0, 0], [128, 0, 128], [0, 0, 255]], pal: 4, fx: 11, ...STILL }] });
     expect(fake.uploads).toEqual([]);
   });
 
@@ -184,7 +186,7 @@ describe('wled driver: stops', () => {
     expect(JSON.parse(fake.uploads[0]!.content)).toEqual({
       palette: [0, 255, 0, 0, 64, 255, 255, 0, 128, 0, 255, 0, 191, 0, 0, 255, 255, 255, 0, 255],
     });
-    expect(lastPost(fake)).toEqual({ seg: [{ id: 0, col: [[255, 0, 0], [255, 255, 0], [0, 255, 0]], pal: 255, fx: 11, sx: 0 }] });
+    expect(lastPost(fake)).toEqual({ seg: [{ id: 0, col: [[255, 0, 0], [255, 255, 0], [0, 255, 0]], pal: 255, fx: 11, ...STILL }], v: true });
     expect(fake.state.seg[0]?.pal).toBe(255);
   });
 
@@ -193,7 +195,7 @@ describe('wled driver: stops', () => {
     await driver.apply({ lightId: 'light.demo_strip', stops: [RED, YELLOW, GREEN, BLUE, MAGENTA] }, ctx);
     await driver.apply({ lightId: 'light.demo_strip', stops: [RED, YELLOW, GREEN, BLUE] }, ctx);
     expect(fake.uploads).toEqual([]);
-    expect(lastPost(fake)).toEqual({ seg: [{ id: 0, col: [[255, 0, 0], [255, 255, 0], [0, 255, 0]], pal: 4, fx: 11, sx: 0 }] });
+    expect(lastPost(fake)).toEqual({ seg: [{ id: 0, col: [[255, 0, 0], [255, 255, 0], [0, 255, 0]], pal: 4, fx: 11, ...STILL }] });
     expect(toasts).toEqual([FALLBACK_TOAST]);
   });
 
@@ -208,7 +210,7 @@ describe('wled driver: stops', () => {
     await driver.apply({ lightId: id, stops: [GREEN, YELLOW, RED, BLUE, MAGENTA, RED] }, ctx);
     expect(fake.uploads).toHaveLength(1);
     // In between: the first 3 stops as a live Color Gradient.
-    expect(lastPost(fake)).toEqual({ seg: [{ id: 0, col: [[0, 255, 0], [255, 255, 0], [255, 0, 0]], pal: 4, fx: 11, sx: 0 }] });
+    expect(lastPost(fake)).toEqual({ seg: [{ id: 0, col: [[0, 255, 0], [255, 255, 0], [255, 0, 0]], pal: 4, fx: 11, ...STILL }] });
     await clock.advance(1000);
     expect(fake.uploads).toHaveLength(1);
     await clock.advance(100);
@@ -223,6 +225,65 @@ describe('wled driver: stops', () => {
     await clock.advance(3000);
     await new Promise((r) => setTimeout(r, 50));
     expect(fake.uploads).toHaveLength(2);
+  });
+});
+
+describe('wled driver: custom palette ids', () => {
+  const FIVE = [RED, YELLOW, GREEN, BLUE, MAGENTA];
+
+  it('WLED 16: finds the custom palette in /json/palx after the upload and selects 200', async () => {
+    const { fake, driver, ctx } = await setup({ ver: '16.0.1' });
+    await driver.apply({ lightId: 'light.demo_strip', stops: FIVE }, ctx);
+    expect(fake.uploads.map((u) => u.name)).toEqual(['palette0.json']);
+    expect(fake.requests).toContain('GET /json/palx');
+    expect(lastPost(fake)).toEqual({ seg: [{ id: 0, col: [[255, 0, 0], [255, 255, 0], [0, 255, 0]], pal: 200, fx: 11, ...STILL }], v: true });
+    expect(fake.state.seg[0]).toMatchObject({ pal: 200, fx: 11, sx: 0, ix: 112, c1: 0, o1: false, o2: false, o3: false });
+  });
+
+  it('WLED 0.14/0.15: selects 255 - N', async () => {
+    const { fake, driver, ctx } = await setup({ ver: '0.15.0', paletteIds: 'legacy' });
+    await driver.apply({ lightId: 'light.demo_strip', stops: FIVE }, ctx);
+    expect(lastPost(fake)).toMatchObject({ seg: [{ id: 0, pal: 255 }] });
+    expect(fake.state.seg[0]?.pal).toBe(255);
+  });
+
+  it('the gradient payload keeps the Palette effect still: c1 0, o1–o3 off, Size from /json/fxdata', async () => {
+    const { fake, driver, ctx } = await setup({ ver: '16.0.1' });
+    await driver.apply({ lightId: 'light.demo_strip', stops: [RED, GREEN, BLUE] }, ctx);
+    expect(lastPost(fake)).toMatchObject({ seg: [{ id: 0, pal: 4, fx: 11, sx: 0, ix: 112, c1: 0, o1: false, o2: false, o3: false }] });
+    expect(fxDefaults(WLED_PALETTE_FXDATA)).toEqual({ ix: 112, c1: 0, o1: 1, o2: 0, o3: 1 });
+    expect(fxDefaults('')).toEqual({});
+  });
+
+  it('reads a segment on pal 200 back as our stops (palette found when the host loads)', async () => {
+    const { fake, driver, stored } = await setup({ ver: '16.0.1' });
+    const id = 'light.demo_strip';
+    fake.files.set('palette0.json', JSON.stringify({ palette: [0, 255, 0, 0, 64, 255, 255, 0, 128, 0, 255, 0, 191, 0, 0, 255, 255, 255, 0, 255] }));
+    Object.assign(fake.state.seg[0]!, { fx: 11, pal: 200 });
+    await driver.ready(fake.host);
+    await driver.poll();
+    expect(stored.get(id)).toEqual(FIVE);
+    // pal 255 is not ours on WLED 16.
+    stored.delete(id);
+    Object.assign(fake.state.seg[0]!, { pal: 255 });
+    await driver.poll();
+    expect(stored.get(id)).toBeUndefined();
+  });
+
+  it('logs a rejected custom palette id (the state answers pal 0) with the host', async () => {
+    const { fake, driver, ctx } = await setup({ ver: '16.0.1' });
+    // A palx that lists no custom palette: the driver falls back to 255, which WLED 16 rejects.
+    ctx.fetch = (url: string | URL | Request, init?: RequestInit) =>
+      String(url).includes('/json/palx') ? Promise.resolve(new Response(JSON.stringify({ m: 1, p: {} }))) : fetch(url, init);
+    const warn = vi.spyOn(log, 'warn');
+    try {
+      await driver.apply({ lightId: 'light.demo_strip', stops: FIVE }, ctx);
+      expect(lastPost(fake)).toMatchObject({ seg: [{ id: 0, pal: 255 }] });
+      expect(fake.state.seg[0]?.pal).toBe(0);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`${fake.host}.*rejected custom palette id 255.*pal 0`)));
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

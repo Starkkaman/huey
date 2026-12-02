@@ -4,6 +4,10 @@
 //   1 stop = solid colour; 2–3 stops = segment colours + the "* Color Gradient" palette (looked up by name);
 //   4–5 stops = custom palette file palette0.json (WLED ≥ 0.14) uploaded to /upload, at most once per
 //   uploadMs, with live 3-stop previews in between. Older firmware falls back to 3 stops with a toast.
+//   The custom palette's id comes from /json/palx (WLED 16 lists it from 200 up; 0.14/0.15 use 255 - N, also the
+//   fallback when palx lists none); found after loading a host and after each upload, cached per host.
+// - The "Palette" effect is sent still and spread once over the strip: sx 0, c1 (rotation) 0, o1–o3 off and ix
+//   (size) from the effect's /json/fxdata defaults (112 when unknown); older firmware ignores c1/o1–o3.
 // - Segments: a segment light (unique_id "<mac>_<seg>") is a strip on its segment; the main light
 //   (unique_id "<mac>") is the strip only while the device has a single segment, else a brightness master.
 // - Stops are read back from /json/state (every pollMs while a browser is connected and right after our own
@@ -21,9 +25,13 @@ export type Rgb = [number, number, number];
 export const GRADIENT_PALETTE = '* Color Gradient';
 /** Effect that renders the segment palette across the strip ("Solid" ignores the palette). Speed 0 = still. */
 export const GRADIENT_EFFECT = 'Palette';
-/** WLED gives custom palette N (paletteN.json) the id 255 - N. */
+/** WLED 0.14/0.15 give custom palette N (paletteN.json) the id 255 - N; WLED 16 lists them in /json/palx from 200. */
 export const CUSTOM_PALETTE_FILE = 'palette0.json';
 export const CUSTOM_PALETTE_ID = 255;
+/** Size (ix) of the Palette effect when /json/fxdata has no default: one full spread over a 1D strip. */
+export const GRADIENT_SIZE = 112;
+/** Palettes per /json/palx page. */
+const PALX_PAGE = 8;
 export const FALLBACK_TOAST = 'This strip supports up to 3 colours';
 
 export interface WledHooks {
@@ -68,6 +76,7 @@ interface WledSeg {
 interface WledInfo {
   ver?: string;
   cpalcount?: number;
+  palcount?: number;
   leds?: { cct?: boolean | number; rgbw?: boolean; lc?: number; seglc?: number[] };
 }
 
@@ -86,6 +95,10 @@ interface Host {
   palettes: string[];
   segIds: number[];
   customPalettes: boolean;
+  /** /json/fxdata entries (effect parameters and defaults), [] when the firmware has none. */
+  fxData: string[];
+  /** Id of palette0.json (from /json/palx, else 255); undefined until looked up. */
+  customId?: number;
   /** Lights of this host seen by caps(). */
   lights: Set<string>;
   /** Stops in palette0.json: ours (uploaded or read), null when unreadable, undefined when not read yet. */
@@ -292,7 +305,7 @@ export class WledDriver implements Driver {
     if (effect.pal !== undefined) seg.pal = index(effect.pal, h.palettes, 'palette');
     // A native effect replaces a gradient: drop a pending palette upload for this segment.
     if (h.pending?.seg === t.seg) this.dropPending(h);
-    await this.guard(h, () => this.post(h, { seg: [seg] }));
+    await this.guard(h, async () => { await this.post(h, { seg: [seg] }); });
   }
 
   /** Load a host's info and lists if needed; resolves when it is known to be up or down. */
@@ -322,7 +335,7 @@ export class WledDriver implements Driver {
   private host(name: string): Host {
     let h = this.hosts.get(name);
     if (!h) {
-      h = { host: name, status: 'unknown', lastProbe: -Infinity, info: {}, effects: [], palettes: [], segIds: [], customPalettes: false, lights: new Set(), lastUpload: -Infinity, lastWrite: -Infinity };
+      h = { host: name, status: 'unknown', lastProbe: -Infinity, info: {}, effects: [], palettes: [], segIds: [], customPalettes: false, fxData: [], lights: new Set(), lastUpload: -Infinity, lastWrite: -Infinity };
       this.hosts.set(name, h);
     }
     return h;
@@ -338,17 +351,21 @@ export class WledDriver implements Driver {
   private async load(h: Host): Promise<void> {
     h.lastProbe = this.clock.now();
     try {
-      const [info, effects, palettes, state] = await Promise.all([
+      const [info, effects, palettes, state, fxData] = await Promise.all([
         this.getJson<WledInfo>(h, '/json/info'),
         this.getJson<unknown[]>(h, '/json/eff'),
         this.getJson<unknown[]>(h, '/json/pal'),
         this.getJson<{ seg?: WledSeg[] }>(h, '/json/state'),
+        // Optional (WLED ≥ 0.14): effect parameter defaults.
+        this.getJson<unknown[]>(h, '/json/fxdata').catch(() => undefined),
       ]);
       h.info = info ?? {};
       h.effects = Array.isArray(effects) ? effects.map(String) : [];
       h.palettes = Array.isArray(palettes) ? palettes.map(String) : [];
       h.segIds = segIdsOf(state);
       h.customPalettes = typeof h.info.cpalcount === 'number' || versionAtLeast(h.info.ver, 0, 14);
+      h.fxData = Array.isArray(fxData) ? fxData.map((x) => (typeof x === 'string' ? x : '')) : [];
+      h.customId = h.customPalettes ? await this.findCustomId(h) : undefined;
       if (h.status === 'down') log.info(`wled: ${h.host} is reachable again`);
       h.status = 'up';
     } catch (err) {
@@ -453,9 +470,38 @@ export class WledDriver implements Driver {
     return { id: seg, col: gradientColours(stops), pal, ...this.gradientFx(h) };
   }
 
-  private gradientFx(h: Host): Record<string, number> {
+  /** The Palette effect, still (sx 0, no rotation, no animation) and spread once over the strip (ix = Size). */
+  private gradientFx(h: Host): Record<string, number | boolean> {
     const fx = h.effects.indexOf(GRADIENT_EFFECT);
-    return fx >= 0 ? { fx, sx: 0 } : {};
+    if (fx < 0) return {};
+    const ix = fxDefaults(h.fxData[fx]).ix ?? GRADIENT_SIZE;
+    return { fx, sx: 0, ix, c1: 0, o1: false, o2: false, o3: false };
+  }
+
+  /** Id of palette0.json: custom entries of /json/palx (ids at or above the built-in count, on the pages from the
+   * built-ins' end to the last). The one whose stops match ours, else 255 when listed (0.14/0.15: 255 - N), else the
+   * lowest (WLED 16: from 200). 255 when palx lists none (older firmware, or nothing uploaded yet). */
+  private async findCustomId(h: Host): Promise<number> {
+    const builtIn = h.palettes.length || h.info.palcount || 0;
+    const found: { id: number; stops?: Hs[] }[] = [];
+    try {
+      let last = Math.floor(builtIn / PALX_PAGE);
+      for (let page = last; page <= last && page < 64; page++) {
+        const r = await this.getJson<{ m?: unknown; p?: Record<string, unknown> }>(h, `/json/palx?page=${page}`);
+        if (typeof r?.m === 'number' && Number.isInteger(r.m)) last = r.m;
+        for (const [k, v] of Object.entries(r?.p ?? {})) {
+          const id = Number(k);
+          if (Number.isInteger(id) && id >= builtIn && id <= 255 && !found.some((f) => f.id === id)) found.push({ id, stops: palxStops(v) });
+        }
+      }
+    } catch (err) {
+      log.debug(`wled: ${h.host} /json/palx: ${(err as Error).message}`);
+    }
+    if (!found.length) return CUSTOM_PALETTE_ID;
+    const ours = h.palette ? found.find((f) => f.stops && sameStops(f.stops, h.palette!)) : undefined;
+    if (ours) return ours.id;
+    if (found.some((f) => f.id === CUSTOM_PALETTE_ID)) return CUSTOM_PALETTE_ID;
+    return Math.min(...found.map((f) => f.id));
   }
 
   private scheduleUpload(h: Host): void {
@@ -489,7 +535,13 @@ export class WledDriver implements Driver {
       form.append('data', new Blob([JSON.stringify(paletteFile(p.stops))], { type: 'application/json' }), CUSTOM_PALETTE_FILE);
       await this.request(h, '/upload', { method: 'POST', body: form });
       h.palette = p.stops;
-      await this.post(h, { seg: [{ id: p.seg, col: gradientColours(p.stops), pal: CUSTOM_PALETTE_ID, ...this.gradientFx(h) }] });
+      // The id can change with the upload (WLED 16 lists a first custom palette only once it exists).
+      const pal = (h.customId = await this.findCustomId(h));
+      const state = await this.post(h, { seg: [{ id: p.seg, col: gradientColours(p.stops), pal, ...this.gradientFx(h) }], v: true });
+      const got = state?.seg?.find((s) => (s.id ?? 0) === p.seg)?.pal;
+      if (typeof got === 'number' && got !== pal) {
+        log.warn(`wled: ${h.host} rejected custom palette id ${pal} on segment ${p.seg} (it answers pal ${got})`);
+      }
     })();
     h.uploading = run;
     try {
@@ -561,7 +613,7 @@ export class WledDriver implements Driver {
       const [a = [0, 0, 0], b = [0, 0, 0], c = [0, 0, 0]] = col as Rgb[];
       return near(b, mix(a, c), 2) ? [rgbToHs(a), rgbToHs(c)] : [rgbToHs(a), rgbToHs(b), rgbToHs(c)];
     }
-    if (seg.pal === CUSTOM_PALETTE_ID && h.customPalettes) {
+    if (seg.pal === (h.customId ?? CUSTOM_PALETTE_ID) && h.customPalettes) {
       if (h.palette === undefined) {
         try {
           h.palette = paletteStops(await this.getJson<unknown>(h, `/${CUSTOM_PALETTE_FILE}`)) ?? null;
@@ -590,11 +642,36 @@ export class WledDriver implements Driver {
     return (await (await this.request(h, path)).json()) as T;
   }
 
-  private async post(h: Host, body: Record<string, unknown>): Promise<void> {
+  /** POST /json/state; with `v: true` in the body the device answers its full state (returned). */
+  private async post(h: Host, body: Record<string, unknown>): Promise<{ seg?: WledSeg[] } | undefined> {
     h.lastWrite = this.clock.now();
     const res = await this.request(h, '/json/state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    await res.arrayBuffer();
+    if (!body.v) {
+      await res.arrayBuffer();
+      return undefined;
+    }
+    try {
+      return (await res.json()) as { seg?: WledSeg[] };
+    } catch {
+      return undefined;
+    }
   }
+}
+
+/** Slider/option defaults of a /json/fxdata entry ("Shift,Size,...;;!;12;ix=112,c1=0,o1=1"): { ix: 112, c1: 0, o1: 1 }. */
+export function fxDefaults(entry: string | undefined): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const kv of (entry ?? '').split(';')[4]?.split(',') ?? []) {
+    const [k, v] = kv.split('=');
+    if (k && v !== undefined && /^-?\d+$/.test(v.trim())) out[k.trim()] = Number(v);
+  }
+  return out;
+}
+
+/** Stops of a /json/palx entry: [[pos, r, g, b], ...] (custom and gradient palettes); undefined otherwise. */
+function palxStops(v: unknown): Hs[] | undefined {
+  if (!Array.isArray(v) || !v.length || !v.every((x) => Array.isArray(x) && x.length >= 4 && x.every((n) => typeof n === 'number'))) return undefined;
+  return (v as number[][]).map((x) => rgbToHs([x[1]!, x[2]!, x[3]!]));
 }
 
 function segIdsOf(state: { seg?: WledSeg[] } | undefined): number[] {
