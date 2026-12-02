@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2
+
+- Setup tour (step 4): a sheet opened during the tour (room, scenes, effects, settings) is no longer covered by the
+  highlight ring or the "Pick a room" hint; the tour panel shrinks to its tip and moves to a corner clear of the sheet.
+- Setup tour: tips that need dots on the wheel first say how to get them ("Pick two rooms, then drag the empty ring…").
+- The "Pick a room" hint on the wheel wraps instead of running past its space.
+
 ## 0.1.1
 
 - Fix: the add-on now receives its Home Assistant token (the start script runs with the container environment).

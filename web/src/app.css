@@ -69,7 +69,7 @@ html:not(.glow) .wglow{display:none}
 .hdot{position:absolute;left:0;top:0;width:14px;height:14px;margin:-7px 0 0 -7px;padding:0;border:0;border-radius:50%;background:var(--c);pointer-events:auto;cursor:pointer;
   box-shadow:0 0 0 2px var(--ground),0 0 0 3px var(--fg)}
 .glow .hdot{box-shadow:0 0 0 2px var(--ground),0 0 0 3px var(--fg),0 0 12px 3px var(--g)}
-.whint{position:absolute;left:50%;top:calc(50% + var(--hy,0px));transform:translate(-50%,-50%);display:none;align-items:center;gap:5px;pointer-events:none;white-space:nowrap;
+.whint{position:absolute;left:0;right:0;margin:0 auto;width:max-content;max-width:calc(100% - 32px);top:calc(50% + var(--hy,0px));transform:translateY(-50%);display:none;align-items:center;gap:5px;pointer-events:none;text-align:center;
   background:var(--slab);color:var(--fg);border:1px solid var(--line);border-radius:999px;padding:4px 10px 4px 7px;box-shadow:0 1px 4px rgb(0 0 0/.18)}
 .whint b{font:500 12px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase}
 .whint svg{width:14px;height:14px;fill:none;stroke:var(--fg);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -564,6 +564,12 @@ html.wz-on body{overflow:hidden}
 .wz-real{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
 .pill{font:500 12px/1.25 var(--mono);letter-spacing:.04em;color:var(--fg);background:var(--prim-a);border-radius:999px;padding:5px 10px;min-width:0}
 .wz-real .swb{color:var(--fg);font-size:13px}
+/* a sheet open during the tour: no ring or wheel hint over it; the panel shrinks to its tip in a free corner (wizard-tour.ts) */
+.wz-sheet .wheel.quiet .whint{display:none}
+.wz.try .wz-card[data-at=park]{right:auto;bottom:auto;width:calc(100vw - 16px)}
+.tab .wz.try .wz-card[data-at=park]{width:440px}
+.wz.try .wz-card.mini .wz-real,.wz.try .wz-card.mini .wz-foot{display:none}
+.wz.try .wz-card.mini .wz-body{padding-bottom:12px}
 .wz-ring{position:fixed;z-index:79;pointer-events:none;border-radius:var(--r-card);box-shadow:0 0 0 3px var(--primary),0 0 0 9px var(--prim-a);animation:wzpulse 1.6s ease-in-out infinite}
 .wz-ring.round{border-radius:50%}
 @keyframes wzpulse{50%{box-shadow:0 0 0 3px var(--primary),0 0 0 16px transparent}}
