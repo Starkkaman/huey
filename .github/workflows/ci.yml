@@ -36,7 +36,7 @@ jobs:
 
   ui:
     name: UI tests (Playwright vs the fake HA)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Playwright has no Chromium build for ubuntu-latest (26.04) yet
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -50,7 +50,7 @@ jobs:
           npm install --no-save playwright@1.58
           npx playwright install --with-deps chromium
       - name: UI tests
-        run: node --test --test-concurrency=1 test/ui/
+        run: node --test --test-concurrency=1 test/ui/ui.test.mjs test/ui/wizard.test.mjs
 
   image:
     name: Add-on image builds (amd64, no push)
