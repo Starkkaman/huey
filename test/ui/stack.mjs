@@ -35,7 +35,7 @@ export async function startStack({ base = 18000, log = false } = {}) {
     await new Promise((r) => setTimeout(r, 250));
   }
   return {
-    url, ports,
+    url, ports, data, token: env.HUEY_HA_TOKEN,
     async stop() {
       for (const p of procs) if (p.exitCode === null) p.kill('SIGTERM');
       await new Promise((r) => setTimeout(r, 300));

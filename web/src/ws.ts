@@ -1,8 +1,8 @@
 // The websocket to the Huey server (/api/ws, relative so it works under the HA ingress path):
 // reconnect with backoff and a small "Reconnecting…" banner; colour changes are coalesced per light into one
-// setMany per frame, at most 30 a second.
+// setMany per frame, at most 30 a second. The server sends hello + snapshot on every (re)connect.
 import { $ } from './dom';
-import type { ClientMessage, Light, Room, ServerMessage, SetItem, Snapshot } from './types';
+import type { ClientMessage, ServerMessage, SetItem } from './types';
 
 type Handler = (m: ServerMessage) => void;
 let ws: WebSocket | null = null;
@@ -33,8 +33,7 @@ function open() {
   s.addEventListener('message', (ev) => {
     let m: unknown;
     try { m = JSON.parse(String(ev.data)); } catch { return; }
-    const msg = fromLegacy(m as { type: string });
-    if (msg) handler(msg);
+    if (m && typeof m === 'object' && typeof (m as { type?: unknown }).type === 'string') handler(m as ServerMessage);
   });
   s.addEventListener('close', () => {
     if (ws !== s) return;
@@ -66,36 +65,3 @@ function flush() {
 }
 /** Drop anything still queued for these lights (e.g. power off right after a drag). */
 export function unqueue(ids: string[]) { ids.forEach((id) => want.delete(id)); }
-
-/* ---------- the scaffold server's older `model` message, mapped onto the protocol's snapshot ---------- */
-interface OldLight {
-  id: string; name: string; areaId: string | null; platform: string; kind: string; available: boolean; on: boolean;
-  brightness: number | null; hs: [number, number] | null; kelvin: number | null; colorMode: string | null; members?: string[];
-  capabilities: { color: boolean; colorTemp: boolean; brightness: boolean; minKelvin?: number; maxKelvin?: number };
-}
-interface OldModel { rooms: { id: string; name: string; lights: string[] }[]; lights: OldLight[]; sun: { state: string } | null }
-function fromLegacy(m: { type: string }): ServerMessage | null {
-  if (m.type !== 'model') return m as ServerMessage;
-  const model = (m as unknown as { model: OldModel }).model;
-  const rooms: Room[] = model.rooms.map((r, i) => ({ id: r.id, name: r.name, order: i, hidden: false, lightIds: r.lights }));
-  const roomOfLight = new Map<string, string>();
-  for (const r of model.rooms) for (const id of r.lights) roomOfLight.set(id, r.id);
-  const lights: Light[] = model.lights.map((o) => {
-    const c = o.capabilities, strip = o.platform === 'wled';
-    const l: Light = {
-      id: o.id, name: o.name, roomId: roomOfLight.get(o.id) ?? '', driver: strip ? 'wled' : o.platform === 'group' ? 'group' : 'ha-light',
-      kind: strip ? 'strip' : !c.brightness && !c.color && !c.colorTemp ? 'onoff' : 'bulb', icon: strip ? 'strip' : '',
-      available: o.available, on: o.on, brightness: (o.brightness ?? 0) / 255,
-      mode: o.colorMode === 'color_temp' ? 'white' : o.colorMode === 'onoff' ? 'onoff' : 'colour',
-      caps: { colour: c.color, white: c.colorTemp, brightness: c.brightness, ...(strip ? { maxStops: 5 } : {}) },
-    };
-    if (o.hs) l.hs = [o.hs[0], o.hs[1] / 100];
-    if (o.kelvin) l.kelvin = o.kelvin;
-    if (c.minKelvin) l.minKelvin = c.minKelvin;
-    if (c.maxKelvin) l.maxKelvin = c.maxKelvin;
-    if (o.members) l.members = o.members;
-    return l;
-  });
-  const snap: Snapshot = { rooms, lights, scenes: [], sources: [], effects: [], sun: model.sun?.state === 'below_horizon' ? 'night' : 'day' };
-  return { type: 'snapshot', ...snap };
-}

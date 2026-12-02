@@ -46,9 +46,9 @@ server/ — Node 22 + TS (ws, yaml)
 web/ — Vite + TS, no framework (base './' for ingress)
   index.html — the app shell: header, selection + options rows, wheel, rooms, sheets (scenes, bulbs, effects, save), ⋯ menu
   src/main.ts — wires the modules, handles server messages, phone vs tab (≥900×560) layout
-  src/types.ts — protocol wire types (docs/PROTOCOL.md)
-  src/ws.ts — /api/ws (relative URL), reconnect with backoff + banner, setMany queue (≤30/s), legacy `model` adapter
-  src/state.ts — store: snapshot, light patches, selection, groups, local predictions (server wins after 1.5 s idle), strip stops
+  src/types.ts — wire types, re-exported from server/src/protocol.ts (type-only)
+  src/ws.ts — /api/ws (relative URL), reconnect with backoff + banner, setMany queue (≤30/s)
+  src/state.ts — store: snapshot, light patches (null = field removed), hidden lights, selection, groups, local predictions (server wins after 1.5 s idle), strip stops
   src/colour.ts — colour model (hue/sat, disc kelvin), RGB, OKLab mixing, arc gradient, names
   src/wheel.ts — SVG wheel: hue ring, white disc (kelvin), brightness arc, glow
   src/pucks.ts — pucks, labels, strip stop pucks + curve, drags (spin, saturation, stops, arc), tap-out
@@ -57,7 +57,7 @@ web/ — Vite + TS, no framework (base './' for ingress)
   src/rows.ts — selection row (summary, Clear + Undo, I/O paddle), options row (harmonies, Colours N popover)
   src/sheets.ts — bottom sheets / side panels, ⋯ menu, scenes list and save
   src/effects.ts — Effects pop-up: Lights tab (drift, sync, built-ins), Strip tab (native strip effects, palettes)
-  src/settings.ts, src/theme.ts — ⋯ settings (theme auto/day/night via sun, glow, light icons); data-mode theming
+  src/settings.ts, src/theme.ts — ⋯ settings (theme auto/day/night via sun, glow, light icons) round-tripped via the server `settings` message; data-mode theming
   src/icons.ts, src/dom.ts — SVG icons and fixture icons; DOM helpers, toasts, long press
   src/app.css — styles and day/night tokens
   public/fonts/ — Jost + IBM Plex Mono woff2 with OFL licence files (bundled, no CDN)
@@ -72,8 +72,9 @@ test/fake-ha/ — fake Home Assistant for dev and tests
   test/ — vitest: scenes, events, fake WLED
 
 test/ui/ — Playwright UI tests vs the dev stack (run: pw-node --test test/ui/ui.test.mjs)
-  stack.mjs — starts fake HA + server + Vite on spare ports (node test/ui/stack.mjs keeps it up)
-  ui.test.mjs — rooms, selection/Undo, no-shift, ring spin setMany, strip stops, Strip tab, OKLab arc hull, a11y/layout
+  stack.mjs — starts fake HA + server + Vite on spare ports (node test/ui/stack.mjs keeps it up); exposes ports, data dir, token
+  ui.test.mjs — rooms, selection/Undo, no-shift, ring spin (fake-HA hues + setMany), strip stops (stored / not supported yet),
+                Strip tab, OKLab arc hull, a11y/layout, fast drag vs rate limit, settings round-trip + hidden lights, effect params
 
 tools/dev.mjs — npm run dev: fake HA + server (tsx watch) + Vite
 tools/privacy-check.sh — denylist + generic pattern scan of tree and git history

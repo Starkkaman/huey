@@ -6,9 +6,9 @@ import { regroup } from './harmony';
 import { initPucks, renderHouseDots, resetLabels, syncPucks } from './pucks';
 import { buildRooms, initRooms, renderBulbs, renderDots, renderRooms, toggleRoom } from './rooms';
 import { clearSel, initRows, nOpen, renderRows, selName } from './rows';
-import { initSettings, renderSettings } from './settings';
+import { applySettings, initSettings, renderSettings } from './settings';
 import { initSheets, openSheet, relayoutSheets, renderScenes } from './sheets';
-import { applyPatches, applySnapshot, avail, changed, followLights, isOn, onChange, S, settle, type Group } from './state';
+import { applyPatches, applySnapshot, avail, dropGone, changed, followLights, isOn, onChange, S, settle, shownLights, type Group } from './state';
 import { applyTheme, initTheme } from './theme';
 import type { ServerMessage } from './types';
 import { makeWheel } from './wheel';
@@ -24,7 +24,7 @@ function renderAll() {
   if (!S.ready) return;
   buildRooms(); syncPucks();
   renderDots(); renderRooms(); renderBulbs(); renderRows(); renderScenes(); renderHouseDots();
-  const ls = [...S.lights.values()], on = ls.filter((l) => avail(l) && isOn(l)).length;
+  const ls = shownLights(), on = ls.filter((l) => avail(l) && isOn(l)).length;
   $('#kick').textContent = isTab() ? `${on} on · ${ls.length} lights` : `${on} of ${ls.length} on`;
   $('#roomsHint').textContent = `${on} on`;
   W.wrap.classList.toggle('quiet', !S.sel.size);
@@ -36,15 +36,18 @@ onChange(() => { followLights(); renderAll(); if ($('#fxSheet').classList.contai
 
 function onMessage(m: ServerMessage) {
   switch (m.type) {
-    case 'hello': if (m.settings) S.settings = m.settings; S.wizardDone = m.wizardDone ?? true; break;
-    case 'snapshot': applySnapshot(m); applyTheme(); regroup(); layout(); break;
+    case 'hello': applySettings(m.settings); S.wizardDone = m.wizardDone; if (S.ready) settingsChanged(); break;
+    case 'snapshot': applySnapshot(m); applyTheme(); regroup(); layout(); break; // replaces the whole state, any time
     case 'lights': applyPatches(m.lights); changed(); break;
     case 'effects': S.effects = m.effects; renderFx(); changed(); break;
-    case 'settings': S.settings = m.settings; break;
+    case 'settings': applySettings(m.settings); if (S.ready) settingsChanged(); break;
     case 'toast': toast(m.text, m.kind); break;
     case 'result': if (!m.ok && m.error) toast(m.error, 'error'); break;
   }
 }
+
+/** Hidden lights (settings) may have changed: drop them from the selection and redraw. */
+function settingsChanged() { dropGone(); regroup(); renderAll(); renderFx(); }
 
 /* layout: phone first; tablets, kiosks and desktops get the two-column view */
 function layout() {

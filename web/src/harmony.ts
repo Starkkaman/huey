@@ -23,7 +23,7 @@ export const slotC = (s: Slot): C => { const g = S.groups[s.gi]!; return s.j >= 
 export const collapsed = () => S.mode === 'same' || (S.mode !== 'free' && S.groups.length > 0 && isW(S.gc[S.groups[0]!.key]!));
 
 /* ---------- wire ---------- */
-const wireHs = (c: C): [number, number] => { const q = isW(c) ? hsOf(rgbOf(c)) : c; return [Math.round(q.h * 10) / 10, Math.round(q.s) / 100]; };
+export const wireHs = (c: C): [number, number] => { const q = isW(c) ? hsOf(rgbOf(c)) : c; return [Math.round(q.h * 10) / 10, Math.round(q.s) / 100]; };
 const takes = (l: Light, c: C) => canTake(l, c) || (isW(c) && canColor(l) && l.available);
 export function colourItem(l: Light, c: C): SetItem {
   if (isW(c) && l.caps.white) return { lightId: l.id, kelvin: toLightK(l, c.k) };

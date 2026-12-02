@@ -1,31 +1,92 @@
-// UI tests: the web app against the dev stack (fake HA "Demo House" + Huey server + Vite) in Chromium.
+// UI tests: the web app against the real dev stack (fake HA "Demo House" + Huey server + Vite) in Chromium.
 // Run: pw-node --test test/ui/   (Playwright comes from pw-node's NODE_PATH; never `playwright install`).
-// Outgoing websocket messages are recorded in the page (window.__sent), so colour tests check what the client
-// sends (setMany / stops) rather than fake-HA state.
+// Colour tests assert on fake-HA state (what the lights really did, through the server's rate limiter) and, as a
+// second layer, on what the client sent: outgoing websocket messages are recorded in the page (window.__sent),
+// incoming ones from /api/ws in window.__recv.
 /* global document, window, getComputedStyle, localStorage, innerHeight, innerWidth */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { startStack } from './stack.mjs';
 
-const { chromium } = createRequire(import.meta.url)('playwright');
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const WS = require('ws');
 let stack, browser;
 const errors = [];
+const NO_SRC = 'No colour sources yet — set one up in Settings';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitFor(fn, ms = 5000, what = 'condition') {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await fn(); if (v) return v;
+    if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
+    await sleep(100);
+  }
+}
+const wsOpen = (url) => new Promise((res, rej) => { const s = new WS(url); s.once('open', () => res(s)); s.once('error', rej); });
+/** A side connection to the Huey server: sends msg (if any), returns { hello, result }. */
+async function huey(msg) {
+  const s = await wsOpen(`ws://127.0.0.1:${stack.ports.server}/api/ws`);
+  try {
+    return await new Promise((res, rej) => {
+      const out = {}; const t = setTimeout(() => rej(new Error('no answer from the server')), 5000);
+      s.on('message', (d) => {
+        const m = JSON.parse(String(d));
+        if (m.type === 'hello') { out.hello = m; if (!msg) { clearTimeout(t); res(out); } else s.send(JSON.stringify({ ...msg, id: 1 })); }
+        if (m.type === 'result' && m.id === 1) { clearTimeout(t); out.result = m; res(out); }
+      });
+    });
+  } finally { s.close(); }
+}
+/** A connection to the fake HA: get_states and the state_changed events. */
+async function ha() {
+  const s = await wsOpen(`ws://127.0.0.1:${stack.ports.ha}/api/websocket`);
+  let n = 0; const wait = new Map(), events = [];
+  await new Promise((res) => s.on('message', (d) => {
+    const m = JSON.parse(String(d));
+    if (m.type === 'auth_required') s.send(JSON.stringify({ type: 'auth', access_token: stack.token }));
+    else if (m.type === 'auth_ok') res();
+    else if (m.type === 'result') wait.get(m.id)?.(m);
+    else if (m.type === 'event') events.push(m.event);
+  }));
+  const cmd = (m) => new Promise((res) => { const id = ++n; wait.set(id, res); s.send(JSON.stringify({ ...m, id })); });
+  return {
+    events, close: () => s.close(),
+    subscribe: () => cmd({ type: 'subscribe_events', event_type: 'state_changed' }),
+    async states() { const r = await cmd({ type: 'get_states' }); return new Map(r.result.map((x) => [x.entity_id, x])); },
+  };
+}
+const hueD = (a, b) => Math.abs(((((a - b) % 360) + 540) % 360) - 180);
+const store = () => { try { return JSON.parse(readFileSync(path.join(stack.data, 'huey.json'), 'utf8')); } catch { return null; } };
 
 before(async () => {
   stack = await startStack({ base: Number(process.env.HUEY_UI_PORT_BASE ?? 18500) });
   browser = await chromium.launch();
+  assert.equal((await huey({ type: 'settings', patch: { theme: 'night' } })).result.ok, true, 'night theme for the run');
 });
 after(async () => { await browser?.close(); await stack?.stop(); });
 
-async function open(w = 390, h = 844, theme = 'night') {
+async function open(w = 390, h = 844) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: 'dark' });
-  await ctx.addInitScript((t) => {
-    localStorage.setItem('huey.theme', t);
-    window.__sent = [];
+  await ctx.addInitScript(() => {
+    localStorage.setItem('huey.theme', 'night');
+    window.__sent = []; window.__recv = [];
     const send = WebSocket.prototype.send;
     WebSocket.prototype.send = function (d) { try { window.__sent.push(Object.assign(JSON.parse(d), { at: performance.now() })); } catch { /* not json */ } return send.call(this, d); };
-  }, theme);
+    const Orig = WebSocket;
+    window.WebSocket = class extends Orig {
+      constructor(...a) {
+        super(...a);
+        if (!String(a[0]).includes('/api/ws')) return; // not Vite's HMR socket
+        window.__ws = this;
+        this.addEventListener('message', (e) => { try { window.__recv.push(JSON.parse(e.data)); } catch { /* not json */ } });
+      }
+    };
+  });
   const page = await ctx.newPage();
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -34,6 +95,39 @@ async function open(w = 390, h = 844, theme = 'night') {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(300);
   return page;
+}
+/** The light as the server last described it (snapshot + patches seen by the page). */
+const srvLight = (p, id) => p.evaluate((lid) => {
+  let l = null;
+  for (const m of window.__recv) {
+    if (m.type === 'snapshot') l = structuredClone(m.lights.find((x) => x.id === lid) ?? null);
+    if (m.type === 'lights' && l) for (const q of m.lights) if (q.id === lid) for (const [k, v] of Object.entries(q)) { if (v === null) delete l[k]; else l[k] = v; }
+  }
+  return l;
+}, id);
+const stripIsStrip = async (p) => (await srvLight(p, 'light.tv_strip'))?.kind === 'strip';
+/** A point on the ring far from every puck; at(deg) gives points on that circle. */
+async function ringSpot(p) {
+  const g = await p.evaluate(() => {
+    const w = document.querySelector('#wheel').getBoundingClientRect(), c = [w.x + w.width / 2, w.y + w.height / 2];
+    const pk = [...document.querySelectorAll('.puck:not(.hide), .spk')].map((e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+    const R = (w.width / 2 - 34) * 0.8; let best = 0, bd = -1;
+    for (let a = 0; a < 360; a += 5) { const x = c[0] + R * Math.cos(a * Math.PI / 180), y = c[1] + R * Math.sin(a * Math.PI / 180), d = Math.min(...pk.map((q) => Math.hypot(q[0] - x, q[1] - y))); if (d > bd) { bd = d; best = a; } }
+    return { c, R, a: best };
+  });
+  return { a: g.a, at: (deg) => [g.c[0] + g.R * Math.cos(deg * Math.PI / 180), g.c[1] + g.R * Math.sin(deg * Math.PI / 180)] };
+}
+/** Wait until fake HA shows every light at the hue of the last setMany frame. */
+async function haFollows(h, last, ms = 6000) {
+  let got = [];
+  try {
+    await waitFor(async () => {
+      const st = await h.states();
+      got = [...last].map(([id, hs]) => [id, hs[0], st.get(id)?.attributes.hs_color?.[0]]);
+      return got.every(([, want, is]) => is != null && hueD(want, is) < 1.5);
+    }, ms, 'fake HA to follow the drag');
+  } catch { /* reported below */ }
+  for (const [id, want, is] of got) assert.ok(is != null && hueD(want, is) < 1.5, `fake HA ${id}: hue ${is} for ${want}`);
 }
 const head = (p) => p.$eval('#selHead', (e) => e.textContent);
 const sent = (p, type) => p.evaluate((t) => window.__sent.filter((m) => m.type === t), type);
@@ -47,7 +141,8 @@ describe('Huey UI', () => {
     const names = await p.$$eval('#roomGrid .rcard .nm', (es) => es.map((e) => e.textContent));
     for (const n of ['Living Room', 'Kitchen', 'Bedroom', 'Studio', 'Porch']) assert.ok(names.includes(n), `room ${n}`);
     assert.equal(await p.$$eval('.rcard[data-room="kitchen"] .bd', (es) => es.length), 3);
-    assert.equal(await p.$$eval('.rcard[data-room="living_room"] .bd.strip', (es) => es.length), 1, 'the strip is a mini LED bar');
+    const bars = await p.$$eval('.rcard[data-room="living_room"] .bd.strip', (es) => es.length);
+    assert.equal(bars, (await stripIsStrip(p)) ? 1 : 0, 'a strip (driver with stops) is a mini LED bar, anything else a dot');
     assert.match(await p.$eval('#kick', (e) => e.textContent), /of \d+ on/);
     await p.context().close();
   });
@@ -80,19 +175,11 @@ describe('Huey UI', () => {
     }
   });
 
-  test('4. a ring drag sends setMany that rotates every selected hue by the same angle', async () => {
-    const p = await open();
+  test('4. a ring drag rotates every selected light by the same angle (fake HA + setMany)', async () => {
+    const p = await open(), h = await ha();
     await pickRoom(p, 'kitchen'); await pickRoom(p, 'studio');
     await p.waitForTimeout(400);
-    // a point on the ring far from every puck
-    const g = await p.evaluate(() => {
-      const w = document.querySelector('#wheel').getBoundingClientRect(), c = [w.x + w.width / 2, w.y + w.height / 2];
-      const pk = [...document.querySelectorAll('.puck:not(.hide), .spk')].map((e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
-      const R = (w.width / 2 - 34) * 0.8; let best = 0, bd = -1;
-      for (let a = 0; a < 360; a += 5) { const x = c[0] + R * Math.cos(a * Math.PI / 180), y = c[1] + R * Math.sin(a * Math.PI / 180), d = Math.min(...pk.map((q) => Math.hypot(q[0] - x, q[1] - y))); if (d > bd) { bd = d; best = a; } }
-      return { c, R, a: best };
-    });
-    const at = (deg) => [g.c[0] + g.R * Math.cos(deg * Math.PI / 180), g.c[1] + g.R * Math.sin(deg * Math.PI / 180)];
+    const g = await ringSpot(p), at = g.at;
     await p.evaluate(() => (window.__sent.length = 0));
     await p.mouse.move(...at(g.a)); await p.mouse.down();
     for (let k = 1; k <= 12; k++) { await p.mouse.move(...at(g.a + k * 4)); await p.waitForTimeout(20); }
@@ -107,27 +194,43 @@ describe('Huey UI', () => {
     for (const x of d) assert.ok(Math.abs(x - d[0]) < 1.5, `same angle for all: ${d.join(', ')}`);
     const gaps = msgs.slice(1).map((m, i) => m.at - msgs[i].at);
     assert.ok(Math.min(...gaps) >= 30, `at most ~30 setMany a second (gaps ${gaps.map(Math.round).join(', ')} ms)`);
-    await p.context().close();
+    // the lights themselves: fake HA ends at the last frame's hue, through the server's rate limiter
+    await haFollows(h, new Map(ids.map((id) => [id, last.get(id)])));
+    h.close(); await p.context().close();
   });
 
-  test('5. a strip shows N pucks; Colours 1 makes it solid', async () => {
+  test('5. strip stops: Colours N sends only `stops`; the server stores them (no gradients before the WLED driver)', async () => {
     const p = await open();
     await pickStrip(p);
-    assert.equal(await p.$$eval('.spk', (es) => es.length), 3, 'three stops by default');
-    for (const n of [5, 2, 1]) {
-      await p.click('#nKey'); await p.click(`#nPop [data-n="${n}"]`); await p.waitForTimeout(100);
-      assert.equal(await p.$$eval('.spk', (es) => es.length), n, `${n} stop pucks`);
-      assert.equal(await p.$eval('#nVal', (e) => e.textContent), String(n));
+    if (await stripIsStrip(p)) {
+      assert.equal(await p.$$eval('.spk', (es) => es.length), 3, 'three stops by default');
+      await p.evaluate(() => (window.__sent.length = 0));
+      for (const n of [5, 2, 1]) {
+        await p.click('#nKey'); await p.click(`#nPop [data-n="${n}"]`); await p.waitForTimeout(100);
+        assert.equal(await p.$$eval('.spk', (es) => es.length), n, `${n} stop pucks`);
+        assert.equal(await p.$eval('#nVal', (e) => e.textContent), String(n));
+      }
+      const stops = await sent(p, 'stops');
+      assert.deepEqual(stops.map((m) => m.stops.length), [5, 2, 1], 'one stops message per pick');
+      assert.equal(stops.at(-1).lightId, 'light.tv_strip');
+      assert.deepEqual((await sent(p, 'setMany')).filter((m) => m.items.some((i) => i.lightId === 'light.tv_strip')), [], 'no setMany next to stops');
+      await waitFor(() => store()?.stops?.['light.tv_strip']?.length === 1, 3000, 'the server to store 1 stop');
+      const grad = await p.$eval('#roomGrid .bd[data-l="light.tv_strip"]', (e) => e.style.getPropertyValue('--grad'));
+      assert.ok(!grad.includes('gradient'), `solid strip (${grad})`);
+    } else {
+      // no driver declares maxStops yet: the strip is a plain colour light in the UI
+      assert.equal(await p.$$eval('.spk', (es) => es.length), 0, 'no stop pucks on a non-strip');
+      assert.equal(await p.isVisible('#nKey'), false, 'no Colours picker');
+      await p.evaluate(() => window.__ws.send(JSON.stringify({ type: 'stops', id: 'ui5', lightId: 'light.tv_strip', stops: [[200, 0.8], [260, 0.6]] })));
+      const r = await waitFor(() => p.evaluate(() => window.__recv.find((m) => m.type === 'result' && m.id === 'ui5')), 3000, 'the stops result');
+      assert.equal(r.ok, false);
+      assert.match(r.error, /not supported yet/);
+      assert.deepEqual(store()?.stops?.['light.tv_strip'], [[200, 0.8], [260, 0.6]], 'stored anyway');
     }
-    const stops = await sent(p, 'stops');
-    assert.equal(stops.at(-1).stops.length, 1, 'stops message with one colour');
-    assert.equal(stops.at(-1).lightId, 'light.tv_strip');
-    const grad = await p.$eval('#roomGrid .bd[data-l="light.tv_strip"]', (e) => e.style.getPropertyValue('--grad'));
-    assert.ok(!grad.includes('gradient'), `solid strip (${grad})`);
     await p.context().close();
   });
 
-  test('6. the Strip tab shows only with a strip picked', async () => {
+  test('6. the Strip tab shows only with a strip picked; its effects come from the strip', async () => {
     const p = await open();
     await pickRoom(p, 'kitchen');
     await p.click('#fxK');
@@ -135,10 +238,16 @@ describe('Huey UI', () => {
     await p.click('#fxSheet .sh-x');
     await pickStrip(p);
     await p.click('#fxK');
+    if (!(await stripIsStrip(p))) {
+      assert.equal(await p.isVisible('#fxTabs'), false, 'no tabs: the strip is not a strip yet');
+      await p.context().close(); return;
+    }
     assert.equal(await p.isVisible('#fxTabs'), true, 'tabs with the strip');
     await p.click('#tabS');
     assert.equal(await p.isVisible('#pStrip'), true);
     assert.equal(await p.isVisible('#pLights'), false);
+    const caps = (await srvLight(p, 'light.tv_strip')).caps;
+    if (caps.effects?.length) assert.match(await p.$eval('#wFacts', (e) => e.textContent), new RegExp(`^${caps.effects.length} effects`));
     await p.context().close();
   });
 
@@ -157,8 +266,9 @@ describe('Huey UI', () => {
       const got = [...document.querySelectorAll('.fillg path')].filter((s) => s.style.display !== 'none').map((s) => rgb(s.getAttribute('stroke')));
       return { want: [...lit, ...stops], got };
     });
-    for (const [name, steps] of [['strip, 5 stops', async () => { await pickStrip(p); await p.click('#nKey'); await p.click('#nPop [data-n="5"]'); }],
-      ['kitchen + studio + strip', async () => { await pickRoom(p, 'kitchen'); await pickRoom(p, 'studio'); await pickStrip(p); }]]) {
+    const cases = [['kitchen + studio + strip', async () => { await pickRoom(p, 'kitchen'); await pickRoom(p, 'studio'); await pickStrip(p); }]];
+    if (await stripIsStrip(p)) cases.unshift(['strip, 5 stops', async () => { await pickStrip(p); await p.click('#nKey'); await p.click('#nPop [data-n="5"]'); }]);
+    for (const [name, steps] of cases) {
       await steps(); await p.waitForTimeout(300);
       const r = await read(), P = r.want.map(okLab), worst = Math.max(...r.got.map((c) => hullDist(okLab(c), P)));
       assert.ok(r.got.length > 10 && r.want.length >= 2, `${name}: ${r.got.length} samples, ${r.want.length} colours`);
@@ -197,5 +307,77 @@ describe('Huey UI', () => {
     assert.deepEqual(a.tiny, [], 'kiosk: targets ≥ 44px');
     await k.context().close();
     assert.deepEqual(errors, [], 'no console errors');
+  });
+
+  test('9. a fast drag survives the server rate limit: no errors, the lights end where the finger stopped', async () => {
+    const e0 = errors.length, p = await open(), h = await ha();
+    await h.subscribe();
+    await pickRoom(p, 'kitchen'); await p.waitForTimeout(400);
+    const g = await ringSpot(p);
+    await p.evaluate(() => (window.__sent.length = 0));
+    await p.mouse.move(...g.at(g.a)); await p.mouse.down();
+    for (let k = 1; k <= 60; k++) await p.mouse.move(...g.at(g.a + k * 3)); // as fast as the browser takes it
+    await p.mouse.up(); await p.waitForTimeout(100);
+    const msgs = await sent(p, 'setMany'), last = new Map();
+    for (const m of msgs) for (const i of m.items) if (i.hs) last.set(i.lightId, i.hs);
+    assert.ok(msgs.length >= 3 && last.size >= 2, `several frames (${msgs.length}) for the colour lights (${[...last.keys()].join(', ')})`);
+    await haFollows(h, last);
+    const changes = h.events.filter((e) => e.data.entity_id === 'light.kitchen_pendant_left').length;
+    assert.ok(changes < msgs.length, `rate-limited: ${changes} HA changes for ${msgs.length} frames`);
+    await p.waitForTimeout(2000); // past the 1.5 s idle: the server's state shows, no snap back
+    const dot = await p.$eval('#roomGrid .bd[data-l="light.kitchen_pendant_left"]', (e) => e.style.getPropertyValue('--c'));
+    const srv = await srvLight(p, 'light.kitchen_pendant_left');
+    assert.ok(hueD(srv.hs[0], last.get('light.kitchen_pendant_left')[0]) < 1.5, `server state ${srv.hs} = last frame (dot ${dot})`);
+    assert.equal(await p.$$eval('.toast.err.show', (es) => es.length), 0, 'no error toast');
+    assert.deepEqual(errors.slice(e0), [], 'no console errors');
+    h.close(); await p.context().close();
+  });
+
+  test('10. settings round-trip through the server; hidden lights leave the UI', async () => {
+    const p = await open();
+    // glow off from the menu: stored by the server, a second screen gets it
+    await p.click('#dotsB'); await p.click('#glowB');
+    await waitFor(async () => (await huey()).hello.settings.glow === false, 3000, 'glow off on the server');
+    const q = await open(961, 601);
+    assert.equal(await q.evaluate(() => document.documentElement.classList.contains('glow')), false, 'second screen without glow');
+    await p.click('#glowB');
+    await waitFor(() => q.evaluate(() => document.documentElement.classList.contains('glow')), 3000, 'glow back on the second screen');
+    // theme day on one screen → the other follows
+    await p.click('#themeSeg [data-t="day"]');
+    await waitFor(() => q.evaluate(() => document.documentElement.dataset.mode === 'day'), 3000, 'day on the second screen');
+    await p.click('#themeSeg [data-t="night"]');
+    await waitFor(() => q.evaluate(() => document.documentElement.dataset.mode === 'night'), 3000, 'night again');
+    // hidden lights
+    const dots = () => p.$$eval('.rcard[data-room="kitchen"] .bd', (es) => es.map((e) => e.dataset.l));
+    assert.equal((await dots()).length, 3);
+    assert.equal((await huey({ type: 'settings', patch: { hiddenLights: ['light.kitchen_counter'] } })).result.ok, true);
+    await waitFor(async () => (await dots()).length === 2, 3000, 'the hidden light to go');
+    assert.ok(!(await dots()).includes('light.kitchen_counter'));
+    assert.equal(await q.$$eval('.rr[data-room="kitchen"] [data-l="light.kitchen_counter"]', (es) => es.length), 0, 'kiosk hides it too');
+    assert.equal((await huey({ type: 'settings', patch: { hiddenLights: [] } })).result.ok, true);
+    await waitFor(async () => (await dots()).length === 3, 3000, 'the light to come back');
+    await q.context().close(); await p.context().close();
+  });
+
+  test('11. effects send the PROTOCOL params; Colour sync without sources says so', async () => {
+    const p = await open();
+    await pickRoom(p, 'kitchen');
+    await p.click('#fxK'); await p.waitForTimeout(300);
+    assert.equal(await p.$eval('#syncS', (e) => e.textContent), NO_SRC);
+    await p.click('#driftT');
+    const drift = (await sent(p, 'effectStart')).at(-1);
+    assert.equal(drift.effect, 'drift');
+    assert.deepEqual(Object.keys(drift.params).sort(), ['lapMin', 'spread']);
+    assert.equal(drift.params.spread, 'together');
+    await waitFor(() => p.$eval('#driftT', (e) => e.getAttribute('aria-pressed') === 'true'), 3000, 'drift running (server effects)');
+    await p.click('.fxc[data-k="sunset"] .fxc-main');
+    const sun = (await sent(p, 'effectStart')).at(-1);
+    assert.equal(sun.effect, 'sunset');
+    assert.deepEqual(sun.params, { speed: 0.5, intensity: 0.6, durationMin: 20 });
+    await waitFor(() => p.$eval('.fxc[data-k="sunset"]', (e) => e.classList.contains('running')), 3000, 'sunset running');
+    assert.equal(await p.$eval('#driftT', (e) => e.getAttribute('aria-pressed')), 'false', 'drift left without lights stops');
+    await p.click('.fxc[data-k="sunset"] .stop');
+    await waitFor(() => p.evaluate(() => window.__recv.filter((m) => m.type === 'effects').at(-1)?.effects.length === 0), 3000, 'no runs left');
+    await p.context().close();
   });
 });
