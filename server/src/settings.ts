@@ -10,7 +10,7 @@ export function defaultSettings(): Settings {
   return {
     theme: 'auto',
     glow: true,
-    icons: true,
+    icons: false,
     lightIcons: {},
     hiddenLights: [],
     roomOrder: [],
