@@ -67,6 +67,7 @@ before(async () => {
   stack = await startStack({ base: Number(process.env.HUEY_UI_PORT_BASE ?? 18500) });
   browser = await chromium.launch();
   assert.equal((await huey({ type: 'settings', patch: { theme: 'night' } })).result.ok, true, 'night theme for the run');
+  assert.equal((await huey({ type: 'wizardDone' })).result.ok, true, 'setup done: no wizard over the app (wizard.test.mjs covers it)');
 });
 after(async () => { await browser?.close(); await stack?.stop(); });
 
