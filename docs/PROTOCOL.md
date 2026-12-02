@@ -71,9 +71,19 @@ app may `import type` them).
   main light is the strip only while the device has one segment (with several it is a brightness-only bulb).
   Until the device has answered, and while it is unreachable, the light has no `maxStops` (a bulb); unreachable
   gives one error `toast` "<name>: WLED is not reachable" per outage. Stops: 1 = solid colour; 2–3 = the
-  "* Color Gradient" palette (2 stops get their midpoint as the middle colour); 4–5 = a custom palette, uploaded at
-  most every 1.5 s (in between the strip previews the first 3 stops). 4–5 stops on older firmware are cut to 3
-  with an info toast "This strip supports up to 3 colours". The custom palette (`palette0.json`) is selected by
+  "* Color Gradient" palette (2 stops get their midpoint as the middle colour); 4–5 = a custom palette, uploaded
+  once the stops settle (0.4 s without a newer write) and at most every 1.5 s. Until then every write is previewed
+  live with WLED's per-LED API (WLED ≥ 0.10, from `info.ver`): `{"seg":[{"id":S,"fx":0,"i":[…]}]}`, one hex
+  colour "RRGGBB" per LED of the segment (stop − start from the state, else `info.leds.count`), runs of 3+ equal
+  LEDs as `start, stop, "RRGGBB"`, at most 256 LEDs per post (longer segments: several posts, each naming its
+  first LED). The colours interpolate the stops as WLED renders the palette (stops evenly over 0..255, LEDs
+  evenly over 0..255, linear RGB), so the preview matches the final look. "i" freezes the segment: the palette
+  select sends `frz: false` with `pal` and the still Palette effect (as does a later 1–3 stop or native effect
+  write to a segment Huey froze). Previews, uploads and selects to one host are queued in order, so no preview
+  lands after the select that follows it. Firmware without "i" previews the first 3 stops in Color Gradient
+  between uploads (at most every 1.5 s, the first at once). While a segment is frozen on a preview (or an upload
+  is due) the read-back reports the previewed stops, not the frozen solid colour. 4–5 stops on firmware without
+  custom palettes are cut to 3 with an info toast "This strip supports up to 3 colours". The custom palette (`palette0.json`) is selected by
   the id `/json/palx` lists for it (pages from the built-ins' end to the last page `m`, ids ≥ the built-in count:
   the one whose stops match ours, else 255, else the lowest; WLED 16 uses 200 + N), looked up when the host
   loads (also after a reconnect) and after every upload, cached per host; 255 (0.14/0.15: 255 − N) when palx lists

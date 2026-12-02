@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.3
+
+- Fix: dragging a stop on a 4–5 colour WLED gradient no longer drops colours 4 and 5 while you drag. The strip now
+  previews every colour live (each LED painted directly, spread as the final palette will look), and Huey saves
+  the custom palette once you stop dragging (still at most once every 1.5 s), so the live look and the final look
+  match. Firmware older than WLED 0.10 keeps the 3-colour preview.
+
 ## 0.1.2
 
 - Setup tour (step 4): a sheet opened during the tour (room, scenes, effects, settings) is no longer covered by the
