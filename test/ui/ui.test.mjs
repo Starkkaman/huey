@@ -179,6 +179,43 @@ describe('Huey UI', () => {
     }
   });
 
+  test('3b. desktop room rows: tapping a dot adds or removes just that light (1440x900)', async () => {
+    const p = await open(1440, 900);
+    const row = '#roomList .rr[data-room="kitchen"]', dot = `${row} .bd[data-l="light.kitchen_pendant_left"]`;
+    const count = () => p.evaluate(() => document.querySelectorAll('#roomList .bd.picked').length);
+    const checked = () => p.$eval(`${row} .rr-main`, (e) => e.getAttribute('aria-checked'));
+    const ids = await p.$$eval(`${row} .bd`, (es) => es.map((e) => e.dataset.l));
+    assert.equal(ids.length, 3, 'one dot per kitchen light');
+    // Hit areas ≥ 44 px, dots ≥ 28 px; bars for strips.
+    const sizes = await p.$$eval('#roomList .bd', (es) => es.map((e) => { const r = e.getBoundingClientRect(), i = e.querySelector('i').getBoundingClientRect(); return [e.dataset.l, r.width, r.height, i.width, i.height, e.classList.contains('strip')]; }));
+    for (const [id, w, h, iw, ih, strip] of sizes) {
+      assert.ok(w >= 44 && h >= 44, `${id}: hit area ${w}x${h}`);
+      if (!strip) assert.ok(iw >= 28 && ih >= 28, `${id}: dot ${iw}x${ih}`);
+    }
+    if (await stripIsStrip(p)) assert.equal(await p.$$eval('#roomList .rr[data-room="living_room"] .bd.strip', (es) => es.length), 1, 'the strip is a tappable bar');
+    assert.equal(await count(), 0);
+    assert.equal(await checked(), 'false');
+    const w0 = await box(p, '#wheel');
+    await p.click(dot);
+    assert.equal(await count(), 1, 'just that light');
+    assert.equal(await p.$eval(dot, (e) => e.getAttribute('aria-pressed')), 'true');
+    assert.match(await p.$eval(dot, (e) => e.getAttribute('aria-label')), /^Kitchen Pendant Left, on$/);
+    assert.equal(await checked(), 'mixed', 'the room checkbox is partial');
+    assert.ok(await p.$eval(`${row} .cb`, (e) => e.classList.contains('mix')));
+    assert.deepEqual(await box(p, '#wheel'), w0, 'the wheel stays put');
+    await p.click(dot);
+    assert.equal(await count(), 0, 'tapping again removes it');
+    assert.equal(await p.$eval(dot, (e) => e.getAttribute('aria-pressed')), 'false');
+    assert.equal(await checked(), 'false');
+    // The checkbox still takes the whole room, the chevron still opens the room sheet.
+    await p.click(`${row} .rr-main`);
+    assert.equal(await count(), 3);
+    assert.equal(await checked(), 'true');
+    await p.click(`${row} .rr-more`);
+    await waitFor(() => p.$eval('#bulbSheet', (e) => e.classList.contains('open')), 3000, 'room sheet open');
+    await p.context().close();
+  });
+
   test('4. a ring drag rotates every selected light by the same angle (fake HA + setMany)', async () => {
     const p = await open(), h = await ha();
     await pickRoom(p, 'kitchen'); await pickRoom(p, 'studio');

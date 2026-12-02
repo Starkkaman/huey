@@ -6,6 +6,12 @@
   highlight ring or the "Pick a room" hint; the tour panel shrinks to its tip and moves to a corner clear of the sheet.
 - Setup tour: tips that need dots on the wheel first say how to get them ("Pick two rooms, then drag the empty ring…").
 - The "Pick a room" hint on the wheel wraps instead of running past its space.
+- Fix: 4–5 colour gradients on WLED 16 strips. Huey now asks the strip which id its custom palette has (WLED 16
+  numbers them from 200; older firmware uses 255) and warns in the log when a strip refuses the palette.
+- Fix: WLED 16 strips showed one colour for a gradient; the "Palette" effect is now sent still and spread once
+  across the strip (no rotation, no animation, default size).
+- Desktop and tablet: the room list's light dots are real buttons, like on the phone: tap a dot (or a strip's bar)
+  to add or remove that one light; the checkbox still picks the whole room and › still opens the room.
 
 ## 0.1.1
 

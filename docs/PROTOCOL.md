@@ -73,7 +73,14 @@ app may `import type` them).
   gives one error `toast` "<name>: WLED is not reachable" per outage. Stops: 1 = solid colour; 2–3 = the
   "* Color Gradient" palette (2 stops get their midpoint as the middle colour); 4–5 = a custom palette, uploaded at
   most every 1.5 s (in between the strip previews the first 3 stops). 4–5 stops on older firmware are cut to 3
-  with an info toast "This strip supports up to 3 colours". `set` colour/white/brightness and `power` go through HA.
+  with an info toast "This strip supports up to 3 colours". The custom palette (`palette0.json`) is selected by
+  the id `/json/palx` lists for it (pages from the built-ins' end to the last page `m`, ids ≥ the built-in count:
+  the one whose stops match ours, else 255, else the lowest; WLED 16 uses 200 + N), looked up when the host
+  loads (also after a reconnect) and after every upload, cached per host; 255 (0.14/0.15: 255 − N) when palx lists
+  none. The select is posted with `v: true`; a state answering another `pal` is logged as a warning with the host.
+  Gradients use the "Palette" effect still: `sx` 0, `c1` 0, `o1`–`o3` off and `ix` (Size) from the effect's
+  `/json/fxdata` defaults (112 when unknown), one spread over the strip (older firmware ignores `c1`/`o1`–`o3`).
+  `set` colour/white/brightness and `power` go through HA.
   `stops` are read back from the strip (every 5 s while a browser is connected, and after Huey's own writes) and
   arrive as `lights` patches when they differ from the stored ones (only for solid colour, the Color Gradient
   palette or Huey's custom palette; other effects/palettes leave the stored stops alone).

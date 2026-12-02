@@ -336,10 +336,19 @@ input:focus-visible + .cb{outline:3px solid var(--focus);outline-offset:2px}
 .card.flash{animation:flash 1.1s}
 @keyframes flash{0%,60%{box-shadow:0 0 0 2px var(--primary)}100%{box-shadow:0 0 0 2px transparent}}
 .card .lblrow{margin-bottom:10px}
-.rr{display:flex;align-items:center;min-height:52px;border-top:1px solid var(--line)}
+/* room rows: checkbox + name and the chevron on top, the room's tappable dots (as on the phone cards, 28 px in a
+   44 px hit area) below the name, wrapping to more lines in big rooms */
+.rr{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center;min-height:52px;border-top:1px solid var(--line);padding-bottom:4px}
 .rr:first-child{border-top:0}
-.rr-main{flex:1;min-width:0;display:flex;align-items:center;gap:10px;border:0;background:none;padding:6px 0;text-align:left;min-height:52px}
-.rr-t{flex:1;min-width:0;display:grid;gap:6px}
+.rr-main{grid-column:1;grid-row:1;min-width:0;display:flex;align-items:center;gap:10px;border:0;background:none;padding:4px 0;text-align:left;min-height:48px}
+.rr-more{grid-column:2;grid-row:1}
+.rr-dots{grid-column:1/3;grid-row:2;display:flex;flex-wrap:wrap;align-items:center;margin:-4px 0 0 26px}
+.rr-dots:empty{display:none}
+.rr .bd i{width:28px;height:28px}
+.rr .bd.picked::after{inset:3px}
+.rr .bd.strip i{height:16px;border-radius:8px}
+.rr .bd.strip.picked::after{inset:10px 3px}
+.rr .offn{padding-left:8px}
 .rr-n{display:flex;align-items:center;gap:6px;min-width:0;font:500 15px/1.15 var(--ui);white-space:nowrap}
 .rr-n .nm{overflow:hidden;text-overflow:ellipsis}
 .rr-n .mtag{margin:0;font-size:12px;overflow:hidden;text-overflow:ellipsis}

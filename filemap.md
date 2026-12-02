@@ -73,7 +73,7 @@ web/ — Vite + TS, no framework (base './' for ingress)
   src/wheel.ts — SVG wheel: hue ring, white disc (kelvin), brightness arc, glow
   src/pucks.ts — pucks, labels, strip stop pucks + curve, drags (spin, saturation, stops, arc), tap-out
   src/harmony.ts — Same/Free/Complement/Analogous/Triad and sending colours (setMany items)
-  src/rooms.ts — room cards (bulb dots, mini LED strips), tablet room rows, bulb sheet
+  src/rooms.ts — room cards (bulb dots, mini LED strips), tablet/desktop room rows (same tappable dots), bulb sheet
   src/rows.ts — selection row (summary, Clear + Undo, I/O paddle), options row (harmonies, Colours N popover)
   src/sheets.ts — bottom sheets / side panels, ⋯ menu, scenes list and save
   src/effects.ts — Effects pop-up: Lights tab (drift, sync, built-ins), Strip tab (native strip effects, palettes)
@@ -94,9 +94,10 @@ test/fake-ha/ — fake Home Assistant for dev and tests
                   recorded mqtt.publish / esphome.demo_pixels_* calls, registries; failService hook for tests)
   src/wled.ts — fake WLED JSON API (/json/state, /json/info, /json/eff, /json/pal)
                   registries; failService hook for tests)
-  src/wled.ts — fake WLED JSON API (/json/state, /json/info, /json/eff, /json/pal, /upload + uploaded files;
-                options: firmware version, segments, palette list, white, `gradient` start (3 colours in Color Gradient;
-                used by main.ts); `down` = unreachable)
+  src/wled.ts — fake WLED JSON API (/json/state, /json/info, /json/eff, /json/pal, /json/palx pages, /json/fxdata,
+                /upload + uploaded files; options: firmware version, segments, palette list, white, `gradient` start
+                (3 colours in Color Gradient; used by main.ts), `paletteIds` legacy 255 − N / wled16 200 + N
+                (default by version); `down` = unreachable)
   fixture.ts/server.ts option `sources`: a palette sensor + a media player with artwork
                 (HTTP /api/media_player_proxy/<id> with the token, setPicture, media_play/pause services)
   src/picture.ts — test artwork (colour bands as PNG/JPEG) served by the fake HA's media player proxy
@@ -105,7 +106,7 @@ test/fake-ha/ — fake Home Assistant for dev and tests
 
 test/ui/ — Playwright UI tests vs the dev stack (run: pw-node --test test/ui/ui.test.mjs)
   stack.mjs — starts fake HA + server + Vite on spare ports (ready when Vite and the server's HA link are up) (node test/ui/stack.mjs keeps it up); exposes ports, data dir, token; TIMEOUT (HUEY_UI_TIMEOUT) and slowDown (HUEY_UI_SLOW=1: 4x CPU throttle)
-  ui.test.mjs — rooms, selection/Undo, no-shift, ring spin (fake-HA hues + setMany), strip stops (stored / not supported yet),
+  ui.test.mjs — rooms, selection/Undo, no-shift, desktop row dots, ring spin (fake-HA hues + setMany), strip stops (stored / not supported yet),
                 Strip tab, OKLab arc hull, a11y/layout, fast drag vs rate limit, settings round-trip + hidden lights, effect params,
                 every effect button starts without an error
   wizard.test.mjs — setup wizard (skip, hide lights, icons, preview sends nothing, Done, tour vs an open sheet at 1440/1024/390) and Settings (Test toast, room order), a11y/layout

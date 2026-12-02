@@ -1,5 +1,5 @@
-/* Rooms: 2-column cards with glowing bulb dots and mini LED strips (phones), list rows (tablets), and the bulb sheet
-   (hold a room card). Tap = whole room, additive; tap a dot = that light. */
+/* Rooms: 2-column cards with glowing bulb dots and mini LED strips (phones), list rows with the same tappable dots
+   (tablets/desktop), and the bulb sheet (hold a room card). Tap = whole room, additive; tap a dot = that light. */
 import { css, gradCss, ink, rgbOf } from './colour';
 import { $, $$, el, esc, longPress, shake, toast } from './dom';
 import { I, fixSvg } from './icons';
@@ -32,27 +32,34 @@ export function buildRooms() {
   if (s === sig) return; sig = s;
   const grid = $('#roomGrid'), list = $('#roomList');
   grid.replaceChildren(); list.replaceChildren();
+  /** One tappable dot (bulb) or mini LED bar (strip) per available light, then "+N offline". */
+  const fillDots = (box: Element, ls: Light[]) => {
+    for (const l of ls.filter(avail)) {
+      const b = el('button', 'bd', '<i></i>'); b.dataset.l = l.id; if (isStrip(l)) b.classList.add('strip');
+      b.setAttribute('aria-pressed', 'false'); b.setAttribute('aria-label', `${l.name}, off`); b.title = l.name;
+      b.onclick = (e) => { e.stopPropagation(); pickBulb(l.id); };
+      box.append(b);
+    }
+    const na = ls.filter((l) => !avail(l)).length;
+    if (na) {
+      const o = el('button', 'offn', `+${na} offline`);
+      o.onclick = (e) => { e.stopPropagation(); toast(ls.filter((l) => !avail(l)).map((l) => l.name).join(', ') + ': offline'); };
+      box.append(o);
+    }
+  };
   for (const r of rooms) {
-    const ls = roomLights(r), av = ls.filter(avail), na = ls.length - av.length;
+    const ls = roomLights(r), av = ls.filter(avail);
     const c = el('div', 'rcard' + (ls.length === 1 ? ' inline' : av.length > 3 ? ' wide' : ''));
     c.dataset.room = r.id;
     c.innerHTML = `<button class="rn" aria-pressed="false"><span class="rn-n"><span class="nm"></span><i class="mring" title="Drifting"></i></span><span class="cnt"></span></button><div class="mtag kick"></div><div class="bds"></div>`;
     c.querySelector('.nm')!.textContent = r.name;
-    for (const l of av) {
-      const b = el('button', 'bd', '<i></i>'); b.dataset.l = l.id; if (isStrip(l)) b.classList.add('strip');
-      b.setAttribute('aria-label', `${l.name}: add to or take out of the selection`); b.title = l.name;
-      b.onclick = (e) => { e.stopPropagation(); pickBulb(l.id); };
-      c.querySelector('.bds')!.append(b);
-    }
-    if (na) {
-      const o = el('button', 'offn', `+${na} offline`);
-      o.onclick = (e) => { e.stopPropagation(); toast(ls.filter((l) => !avail(l)).map((l) => l.name).join(', ') + ': offline'); };
-      c.querySelector('.bds')!.append(o);
-    }
+    fillDots(c.querySelector('.bds')!, ls);
     c.onclick = () => toggleRoom(r.id, c); longPress(c, () => openBulbs(r.id));
     grid.append(c);
-    const row = el('div', 'rr', `<button class="rr-main" role="checkbox"><span class="cb">${I.tick}</span><span class="rr-t"><span class="rr-n"><span class="nm"></span><i class="mring" title="Drifting"></i><span class="mtag kick"></span></span><span class="dots">${ls.map((l) => `<i data-l="${esc(l.id)}"></i>`).join('')}</span></span></button><button class="rr-more" aria-label="Pick bulbs in ${esc(r.name)}">›</button>`);
+    // Row: checkbox + name (whole room), chevron (bulb sheet), then the dots under the name (single lights).
+    const row = el('div', 'rr', `<button class="rr-main" role="checkbox"><span class="cb">${I.tick}</span><span class="rr-n"><span class="nm"></span><i class="mring" title="Drifting"></i><span class="mtag kick"></span></span></button><button class="rr-more" aria-label="Pick bulbs in ${esc(r.name)}">›</button><div class="rr-dots"></div>`);
     row.dataset.room = r.id; row.querySelector('.nm')!.textContent = r.name;
+    fillDots(row.querySelector('.rr-dots')!, ls);
     (row.querySelector('.rr-main') as HTMLElement).onclick = () => toggleRoom(r.id, row);
     (row.querySelector('.rr-more') as HTMLElement).onclick = () => openBulbs(r.id);
     list.append(row);
@@ -71,6 +78,11 @@ export function renderDots() {
     if (isStrip(l)) { const st = stopsOf(l.id); d.style.setProperty('--grad', gradCss(st)); d.classList.toggle('wfx', !!runOf(l.id)); d.style.setProperty('--ink', ink(rgbOf(st[Math.min(1, st.length - 1)]!))); }
     else d.style.setProperty('--ink', ink(rgb));
     d.classList.toggle('lit', on); d.classList.toggle('off', !on); d.classList.toggle('picked', S.sel.has(l.id));
+    if (d.matches('.bd')) {
+      const pressed = String(S.sel.has(l.id)), label = `${l.name}, ${on ? 'on' : 'off'}`;
+      if (d.getAttribute('aria-pressed') !== pressed) d.setAttribute('aria-pressed', pressed);
+      if (d.getAttribute('aria-label') !== label) d.setAttribute('aria-label', label);
+    }
     d.style.setProperty('--c', css(rgb)); d.style.setProperty('--g', css(rgb, 0.3 + 0.45 * k));
   }
 }
