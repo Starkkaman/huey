@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { startStack } from './stack.mjs';
+import { slowDown, startStack } from './stack.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -93,6 +93,7 @@ async function open(w = 390, h = 844) {
   const page = await ctx.newPage();
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
+  await slowDown(page);
   await page.goto(stack.url);
   await page.waitForSelector('.rcard[data-room="kitchen"]', { state: 'attached' });
   await page.evaluate(() => document.fonts.ready);

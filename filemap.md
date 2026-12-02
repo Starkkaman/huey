@@ -104,7 +104,7 @@ test/fake-ha/ — fake Home Assistant for dev and tests
   test/ — vitest: scenes, events, fake WLED
 
 test/ui/ — Playwright UI tests vs the dev stack (run: pw-node --test test/ui/ui.test.mjs)
-  stack.mjs — starts fake HA + server + Vite on spare ports (ready when Vite and the server's HA link are up) (node test/ui/stack.mjs keeps it up); exposes ports, data dir, token
+  stack.mjs — starts fake HA + server + Vite on spare ports (ready when Vite and the server's HA link are up) (node test/ui/stack.mjs keeps it up); exposes ports, data dir, token; TIMEOUT (HUEY_UI_TIMEOUT) and slowDown (HUEY_UI_SLOW=1: 4x CPU throttle)
   ui.test.mjs — rooms, selection/Undo, no-shift, ring spin (fake-HA hues + setMany), strip stops (stored / not supported yet),
                 Strip tab, OKLab arc hull, a11y/layout, fast drag vs rate limit, settings round-trip + hidden lights, effect params,
                 every effect button starts without an error

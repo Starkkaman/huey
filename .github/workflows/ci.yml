@@ -50,7 +50,16 @@ jobs:
           npm install --no-save playwright@1.58
           npx playwright install --with-deps chromium
       - name: UI tests
+        env:
+          HUEY_UI_ARTIFACTS: ui-failures  # the wizard tests screenshot every open page when one fails
         run: node --test --test-concurrency=1 test/ui/ui.test.mjs test/ui/wizard.test.mjs
+      - name: Upload UI failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-failures
+          path: ui-failures/
+          if-no-files-found: ignore
 
   image:
     name: Add-on image builds (amd64, no push)

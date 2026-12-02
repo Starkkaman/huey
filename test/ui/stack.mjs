@@ -9,6 +9,15 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const bin = (name) => path.join(root, 'node_modules', '.bin', name);
 
+/** Wait budget for UI conditions (ms); CI runners are slower than a dev box. */
+export const TIMEOUT = Number(process.env.HUEY_UI_TIMEOUT ?? 15000);
+/** HUEY_UI_SLOW=1: throttle the page's CPU 4x (Chromium CDP) to reproduce slow CI runners locally. */
+export async function slowDown(page) {
+  if (process.env.HUEY_UI_SLOW !== '1') return;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+}
+
 export async function startStack({ base = 18000, log = false } = {}) {
   const data = mkdtempSync(path.join(tmpdir(), 'huey-ui-'));
   const ports = { ha: base + 124, wled: base + 125, server: base + 99, vite: base + 173 };
