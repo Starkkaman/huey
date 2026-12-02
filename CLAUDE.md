@@ -13,3 +13,4 @@ Rules
 - Browser never talks to HA directly; all HA access goes through the server (rate-limited per light).
 - Text ≥ 15/13/12 px, touch targets ≥ 44 px; theme tokens only (day/night), `data-mode` attribute (not data-theme).
 - Update filemap.md when you add or move files.
+- Commit trailer: only "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" (no session links: public repo).
