@@ -1,8 +1,25 @@
 // The websocket to the Huey server (/api/ws, relative so it works under the HA ingress path):
 // reconnect with backoff and a small "Reconnecting…" banner; colour changes are coalesced per light into one
 // setMany per frame, at most 30 a second. The server sends hello + snapshot on every (re)connect.
+// Preview mode (setup wizard's tour): messages that would change a light are dropped here, so nothing reaches the
+// server; taps see every message either way. request() sends with an id and resolves with the server's `result`.
 import { $ } from './dom';
 import type { ClientMessage, ServerMessage, SetItem } from './types';
+
+type Result = { ok: boolean; error?: string };
+const LIGHT_MSGS = new Set(['set', 'setMany', 'power', 'stops', 'effectStart', 'effectStop', 'effectParams', 'scene', 'sceneSave', 'test']);
+let preview = false;
+const outTaps: ((m: ClientMessage) => void)[] = [];
+const inTaps: ((m: ServerMessage) => void)[] = [];
+const pending = new Map<string, (r: Result) => void>();
+let nextId = 0;
+/** Preview on: nothing that changes a light is sent (local predictions only). */
+export function setPreview(on: boolean) { preview = on; if (on) want.clear(); }
+export const previewing = () => preview;
+/** Watch every outgoing message (also the ones preview mode drops). */
+export const onSend = (fn: (m: ClientMessage) => void) => { outTaps.push(fn); };
+/** Watch every incoming message, after the app has handled it. */
+export const onRecv = (fn: (m: ServerMessage) => void) => { inTaps.push(fn); };
 
 type Handler = (m: ServerMessage) => void;
 let ws: WebSocket | null = null;
@@ -33,7 +50,11 @@ function open() {
   s.addEventListener('message', (ev) => {
     let m: unknown;
     try { m = JSON.parse(String(ev.data)); } catch { return; }
-    if (m && typeof m === 'object' && typeof (m as { type?: unknown }).type === 'string') handler(m as ServerMessage);
+    if (!m || typeof m !== 'object' || typeof (m as { type?: unknown }).type !== 'string') return;
+    const msg = m as ServerMessage;
+    if (msg.type === 'result' && pending.has(String(msg.id))) { const done = pending.get(String(msg.id))!; pending.delete(String(msg.id)); done(msg); return; }
+    handler(msg);
+    inTaps.forEach((f) => f(msg));
   });
   s.addEventListener('close', () => {
     if (ws !== s) return;
@@ -45,7 +66,20 @@ function open() {
 }
 
 export function send(m: ClientMessage) {
+  outTaps.forEach((f) => f(m));
+  if (preview && LIGHT_MSGS.has(m.type)) return;
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
+}
+/** Send with an id; resolves with the server's result (or ok: false when offline, in preview or after 10 s). */
+export function request(m: ClientMessage): Promise<Result> {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.resolve({ ok: false, error: 'Not connected to Huey' });
+  if (preview && LIGHT_MSGS.has(m.type)) { outTaps.forEach((f) => f(m)); return Promise.resolve({ ok: false, error: 'Preview: nothing was sent' }); }
+  const id = 'r' + ++nextId;
+  return new Promise((res) => {
+    const t = window.setTimeout(() => { pending.delete(id); res({ ok: false, error: 'No answer from Huey' }); }, 10000);
+    pending.set(id, (r) => { clearTimeout(t); res(r); });
+    send({ ...m, id });
+  });
 }
 
 /* ---------- setMany: latest value per light, one message per 34 ms at most (≤ 30/s) ---------- */
