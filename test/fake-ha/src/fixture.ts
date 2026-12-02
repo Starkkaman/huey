@@ -163,8 +163,9 @@ function areaName(id: string): string {
   return AREAS.find((a) => a[0] === id)?.[1] ?? id;
 }
 
-/** Build a fresh Demo House. `wledHost` is where the fake WLED JSON API listens (e.g. "127.0.0.1:8125"). */
-export function buildDemoHouse(opts: { wledHost?: string } = {}): DemoHouse {
+/** Build a fresh Demo House. `wledHost` is where the fake WLED JSON API listens (e.g. "127.0.0.1:8125").
+ * `pixels` adds "Demo Pixels", an ESPHome addressable strip in the studio (user driver tests). */
+export function buildDemoHouse(opts: { wledHost?: string; pixels?: boolean } = {}): DemoHouse {
   const wledHost = opts.wledHost ?? '127.0.0.1:8125';
   const areas: AreaEntry[] = AREAS.map(([area_id, name, icon]) => ({
     area_id,
@@ -361,5 +362,54 @@ export function buildDemoHouse(opts: { wledHost?: string } = {}): DemoHouse {
     states.push(makeState(sceneId, 'unknown', { friendly_name: friendly, entity_id: Object.keys(targets), id: `demo_${name}` }));
   }
 
+  if (opts.pixels) addDemoPixels(configEntries, devices, entities, states);
+
   return { areas, devices, entities, configEntries, states, scenes };
+}
+
+/** "Demo Pixels": an ESPHome addressable LED strip (platform esphome) with a few light effects. */
+function addDemoPixels(configEntries: ConfigEntry[], devices: DeviceEntry[], entities: EntityEntry[], states: HaState[]) {
+  configEntries.push({ entry_id: 'entry_esphome_pixels', domain: 'esphome', title: 'demo-pixels', source: 'zeroconf', state: 'loaded', disabled_by: null });
+  devices.push({
+    id: 'dev_demo_pixels',
+    name: 'demo-pixels',
+    name_by_user: null,
+    manufacturer: 'Espressif',
+    model: 'esp32dev',
+    area_id: 'studio',
+    config_entries: ['entry_esphome_pixels'],
+    configuration_url: null,
+    identifiers: [['esphome', 'demo-pixels']],
+    disabled_by: null,
+    entry_type: null,
+    via_device_id: null,
+  });
+  entities.push({
+    entity_id: 'light.demo_pixels',
+    id: 'ent_demo_pixels',
+    name: null,
+    original_name: 'Demo Pixels',
+    platform: 'esphome',
+    device_id: 'dev_demo_pixels',
+    area_id: null,
+    config_entry_id: 'entry_esphome_pixels',
+    disabled_by: null,
+    hidden_by: null,
+    entity_category: null,
+    icon: null,
+    labels: [],
+  });
+  states.push(
+    makeState('light.demo_pixels', 'on', {
+      friendly_name: 'Demo Pixels',
+      supported_color_modes: ['rgb'],
+      supported_features: 44,
+      color_mode: 'rgb',
+      brightness: 150,
+      rgb_color: [255, 60, 200],
+      hs_color: [312, 76],
+      effect: 'None',
+      effect_list: ['None', 'Rainbow', 'Twinkle'],
+    }),
+  );
 }

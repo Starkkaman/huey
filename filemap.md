@@ -35,13 +35,17 @@ server/ — Node 22 + TS (ws, yaml)
   src/ingress.ts — production guard: only the Supervisor ingress proxy (+ loopback)
   src/colour.ts — hs/kelvin → hex helpers
   src/drivers/ — driver interface (types.ts), registry (priority order), built-ins ha-light.ts and group.ts
+  src/drivers/user/ — user drivers from $HUEY_DRIVERS (default /config/drivers): index.ts loader/status/reload,
+                      yaml-driver.ts (schema, match, caps, actions), template.ts ({{ var }}), vars.ts,
+                      js-driver.ts (.mjs import, ctx, timeout), types.ts
   src/ha.ts — HA websocket client (auth, reconnect, commands, subscribeEvents/subscribeEntities, callService, registries)
   src/ha-types.ts — HA reply shapes (type-only, shared with web)
   src/model.ts — registries + states → internal rooms, lights, scenes (areas, capabilities, groups, WLED host)
   src/store.ts — JSON store at $HUEY_DATA/huey.json (default /data): settings + strip stops, atomic writes
   src/log.ts — levelled logger (HUEY_LOG_LEVEL)
   test/ — vitest: model + live view, drivers, rate limiter (fake-clock.ts), store/settings/ingress, HA client,
-          app.test.ts end to end against the fake HA
+          app.test.ts end to end against the fake HA; user-drivers.test.ts (YAML/JS drivers, loading) and
+          user-drivers-app.test.ts (example drivers end to end; temp files under .dev-data/test-tmp)
 
 web/ — Vite + TS, no framework (base './' for ingress)
   index.html — the app shell: header, selection + options rows, wheel, rooms, sheets (scenes, bulbs, effects, save), ⋯ menu
@@ -64,9 +68,10 @@ web/ — Vite + TS, no framework (base './' for ingress)
   vite.config.ts — dev proxy /api → server
 
 test/fake-ha/ — fake Home Assistant for dev and tests
-  src/fixture.ts — invented "Demo House" (areas, devices, entities, config entries, states, scenes, sun)
+  src/fixture.ts — invented "Demo House" (areas, devices, entities, config entries, states, scenes, sun;
+                   opt-in ESPHome "Demo Pixels" strip)
   src/server.ts — fake HA websocket (auth, get_states, subscribe_events, call_service incl. scene.create,
-                  registries; failService hook for tests)
+                  recorded mqtt.publish / esphome.demo_pixels_* calls, registries; failService hook for tests)
   src/wled.ts — fake WLED JSON API (/json/state, /json/info, /json/eff, /json/pal)
   src/main.ts — standalone runner for npm run dev
   test/ — vitest: scenes, events, fake WLED
@@ -79,3 +84,5 @@ tools/dev.mjs — npm run dev: fake HA + server (tsx watch) + Vite
 tools/privacy-check.sh — denylist + generic pattern scan of tree and git history
 tools/make-icons.mjs — regenerates huey/icon.png and huey/logo.png
 docs/PROTOCOL.md — browser⇄server websocket messages (contract for server/ and web/)
+docs/DRIVERS.md — user drivers: folder, YAML reference, templating, JS drivers, testing, troubleshooting
+examples/drivers/ — example user drivers (esphome-pixels.yaml, mqtt-pixels.yaml, hyperion-or-custom.mjs) + README

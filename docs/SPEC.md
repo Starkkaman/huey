@@ -29,7 +29,7 @@ house; never copy its names or data into the repo). Behaviour and look follow th
 - Web app: TypeScript + Vite, no UI framework (the prototype is vanilla; port it). Canvas/SVG wheel. Fonts bundled
   (Jost, IBM Plex Mono, SIL OFL; licences in the repo).
 - Storage: `/data/huey.json` (settings, selections, colour counts, palettes, wizard done, driver settings).
-- User drivers: `/addon_configs/<slug>/drivers/` (the add-on's public config folder, `addon_config: rw` map).
+- User drivers: `/config/drivers` inside the container = the add-on config folder (`addon_config: rw` map; `/addon_configs/<slug>/drivers` from the host side).
 - Images: prebuilt multi-arch images on GHCR by GitHub Actions (`image:` in config.yaml) so installs don't compile.
 
 ## Architecture

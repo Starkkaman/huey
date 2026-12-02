@@ -1,0 +1,41 @@
+# Huey YAML driver: an ESPHome addressable LED strip with gradients.
+# Copy to the drivers folder (see docs/DRIVERS.md), change match.entities to your light, then reload drivers.
+# The ESPHome side (the set_gradient action and the "Gradient" effect) is in docs/DRIVERS.md,
+# section "Example: ESPHome pixel strip".
+id: esphome-pixels
+name: ESPHome pixel strip
+match:
+  entities: [light.demo_pixels]       # your strip's entity id (globs like light.*_pixels work too)
+kind: strip
+caps:
+  colour: true
+  white: false                        # RGB-only strip: no colour temperature
+  brightness: true
+  max_stops: 5
+  effects: [Rainbow, Twinkle]         # names of the effects in the ESPHome light config
+min_interval_ms: 150
+actions:
+  set_colour:
+    service: light.turn_on
+    data:
+      entity_id: "{{ entity_id }}"
+      effect: None                    # leave the gradient effect
+      hs_color: ["{{ h }}", "{{ s100 }}"]
+      brightness_pct: "{{ b100 }}"
+      transition: "{{ transition }}"
+  set_gradient:
+    # ESPHome device "demo-pixels" + API action "set_gradient" → esphome.demo_pixels_set_gradient
+    service: esphome.demo_pixels_set_gradient
+    data:
+      colors: "{{ stops_hex }}"       # ["#ff0000", "#0000ff", …] (an ESPHome string[])
+  effect:
+    service: light.turn_on
+    data:
+      entity_id: "{{ entity_id }}"
+      effect: "{{ effect }}"
+  turn_off:
+    service: light.turn_off
+    data:
+      entity_id: "{{ entity_id }}"
+      transition: "{{ transition }}"
+  # set_white, set_brightness and turn_on are not given: Huey uses light.turn_on for them.

@@ -12,5 +12,10 @@ follow in later releases.
 
 ## Data
 
-Settings are stored in the add-on's private data folder. User drivers will live in the add-on's public config
-folder (`/addon_configs/<slug>/drivers/`).
+Settings are stored in the add-on's private data folder.
+
+User drivers (for lights the built-in drivers can't drive well, such as ESPHome or MQTT pixel strips) live in
+the `drivers` folder of the add-on's config folder: `/addon_configs/<id>_huey/drivers/` when you open it with the
+Samba share, File editor or Studio Code Server add-on (`/config/drivers` inside the add-on). See
+[docs/DRIVERS.md](https://github.com/Starkkaman/huey/blob/main/docs/DRIVERS.md) and the examples in
+`examples/drivers/`. JS drivers run with the add-on's permissions: only use code you trust.

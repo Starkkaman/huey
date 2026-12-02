@@ -11,6 +11,8 @@ export interface FakeHaOptions {
   host?: string;
   /** Token the client must send in the auth message. */
   token: string;
+  /** Add the ESPHome "Demo Pixels" strip (see buildDemoHouse). */
+  pixels?: boolean;
 }
 
 export interface ServiceCall {
@@ -61,7 +63,7 @@ function asList(v: unknown): string[] {
 export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
   const bindHost = opts.host ?? '127.0.0.1';
   const wled = await startFakeWled({ port: opts.wledPort ?? 0, host: bindHost });
-  const house = buildDemoHouse({ wledHost: wled.host });
+  const house = buildDemoHouse({ wledHost: wled.host, pixels: opts.pixels ?? false });
   const states = new Map(house.states.map((s) => [s.entity_id, s]));
   const clients = new Set<Client>();
   const calls: ServiceCall[] = [];
@@ -194,6 +196,9 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
       }
       return null;
     }
+    // Recorded in `calls`; nothing else happens (no broker, no device behind them).
+    if (domain === 'mqtt' && service === 'publish') return typeof data.topic === 'string' && data.topic ? null : 'topic is required';
+    if (domain === 'esphome' && states.has('light.demo_pixels') && service.startsWith('demo_pixels_')) return null;
     return `Service ${domain}.${service} not found`;
   };
 

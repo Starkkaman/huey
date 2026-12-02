@@ -12,6 +12,8 @@ export HUEY_LOG_LEVEL="$LOG_LEVEL"
 export HUEY_DATA=/data
 export HUEY_PORT=8099
 export HUEY_WEB_DIR=/app/web/dist
+# User drivers: the add-on config folder (addon_config map) is /config inside the container.
+export HUEY_DRIVERS=/config/drivers
 # SUPERVISOR_TOKEN is provided by the Supervisor (homeassistant_api: true).
 
 exec node /app/server/dist/index.js
