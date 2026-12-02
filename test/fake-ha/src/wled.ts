@@ -4,7 +4,9 @@
 // (`paletteIds`: "legacy" 255 - N as on 0.14/0.15, or "wled16" 200 + N with unknown palette ids answered as 0);
 // `down` makes every request fail like an unreachable host. Per-LED writes ("i": [r,g,b] lists, hex strings,
 // index ranges) freeze the segment (`frz`, the first freeze fills it black) and are kept in `painted`; `render`
-// gives what a segment shows. `tts` records each post's "tt"; `blackFrames` lists posts that would flash black.
+// gives what a segment shows (painted while frozen: fx/pal/col changes show only once a post sends frz: false).
+// `tts` records each post's "tt"; `blackFrames` lists posts that would flash black. `uptime` is /json/info's
+// seconds since start; `restart()` reboots like WLED (painted LEDs and freezes forgotten, start state, uptime 0).
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -94,6 +96,10 @@ export interface FakeWled {
   render(segId: number): number[][] | undefined;
   /** When true every request is dropped (connection destroyed), like an unreachable host. */
   down: boolean;
+  /** /json/info uptime in seconds (default 86400; 0 after restart()). */
+  uptime: number;
+  /** Reboot: the start state again (no segment frozen, painted LEDs gone), uptime 0. */
+  restart(): void;
   onChange?: (state: WledState) => void;
   close(): Promise<void>;
 }
@@ -245,7 +251,15 @@ export async function startFakeWled(opts: FakeWledOptions = {}): Promise<FakeWle
     painted: new Map(),
     render: () => undefined,
     down: false,
+    uptime: 86400,
+    restart: () => undefined,
     close: () => Promise.resolve(),
+  };
+  fake.restart = () => {
+    fake.state = initialState(opts.segments, opts.gradient, palettes, opts.leds);
+    fake.painted.clear();
+    unpainted.clear();
+    fake.uptime = 0;
   };
   // Custom palettes load from palette0.json upwards and stop at the first missing file (as on WLED 0.14+).
   const customPalettes = () => {
@@ -302,6 +316,7 @@ export async function startFakeWled(opts: FakeWledOptions = {}): Promise<FakeWle
   const info = () => ({
     ver,
     vid: 2412100,
+    uptime: fake.uptime,
     leds: { count: (opts.leds ?? 60) * fake.state.seg.length, rgbw: opts.rgbw ?? false, cct: opts.cct ?? false, pwr: 0, fps: 42, maxpwr: 850, maxseg: 32 },
     name: 'TV Strip',
     udpport: 21324,
