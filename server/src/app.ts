@@ -9,6 +9,9 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { builtinRegistry, isWledDriver, type DriverContext, type DriverRegistry } from './drivers/index.js';
 import { UserDrivers } from './drivers/user/index.js';
 import { EffectRegistry } from './effects.js';
+import { Engine } from './engine/index.js';
+import { haHttpBase, haImageFetcher } from './engine/ha-http.js';
+import { Sources } from './engine/sources.js';
 import { HaClient } from './ha.js';
 import type { HaState } from './ha-types.js';
 import { Hub } from './hub.js';
@@ -36,6 +39,8 @@ export interface AppOptions {
   driversDir?: string;
   /** JS user driver apply() timeout in ms (default 5000). */
   driverTimeoutMs?: number;
+  /** Global engine cap (commands/s across non-WLED lights, default 8). */
+  enginePerSecond?: number;
 }
 
 export interface App {
@@ -45,6 +50,8 @@ export interface App {
   store: Store;
   limiter: RateLimiter;
   effects: EffectRegistry;
+  engine: Engine;
+  sources: Sources;
   drivers: DriverRegistry;
   userDrivers: UserDrivers | null;
   close(): Promise<void>;
@@ -106,6 +113,11 @@ export async function startApp(opts: AppOptions): Promise<App> {
   const ha = new HaClient({ url: opts.haUrl, token: opts.haToken });
   const drivers = opts.drivers ?? builtinRegistry();
   const effects = new EffectRegistry();
+  const sources = new Sources({
+    settings: () => store.data.settings,
+    now: () => clock.now(),
+    fetchImage: haImageFetcher(haHttpBase(opts.haUrl), opts.haToken),
+  });
 
   // ctx, live, limiter and hub refer to each other only inside callbacks, so declaration order is free.
   const ctx: DriverContext = {
@@ -156,6 +168,8 @@ export async function startApp(opts: AppOptions): Promise<App> {
     clock,
     callService: (d, s, data, target) => ha.callService(d, s, data, target),
     ...(userDrivers ? { drivers: userDrivers } : {}),
+    sources,
+    onSettings: () => sources.refreshList(),
   });
   // User drivers match before the built-ins; load them before the first model build.
   if (userDrivers) await userDrivers.load();
@@ -176,6 +190,22 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ctx,
   );
   ha.on('connected', () => wled?.reset());
+
+  // Effects engine: runs keep going without browsers and resume after a restart.
+  const engine = new Engine({
+    clock,
+    effects,
+    lights: { light: (id) => live.light(id), driverId: (id) => live.driverFor(id)?.id, intervalFor },
+    limiter,
+    sources,
+    ...(wled ? { native: (id: string, fx: Parameters<typeof wled.nativeEffect>[1]) => wled.nativeEffect(id, fx, ctx) } : {}),
+    storedStops: (id) => store.data.stops[id],
+    settings: () => store.data.settings,
+    persist: (runs) => void store.update({ effects: runs }).catch((err: Error) => log.error(`store: ${err.message}`)),
+    toast: (text) => hub.toast(text),
+    ...(opts.enginePerSecond !== undefined ? { perSecond: opts.enginePerSecond } : {}),
+  });
+  engine.restore(store.data.effects);
 
   let registryTimer: NodeJS.Timeout | null = null;
   const loadRegistry = async () => {
@@ -207,6 +237,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
   await ha.subscribeEntities((all, changed) => {
     states = all;
     live.setStates(all, changed);
+    sources.setStates(all, changed);
   });
   for (const ev of REGISTRY_EVENTS) await ha.subscribeEvents(ev, reloadRegistrySoon);
 
@@ -254,10 +285,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
     store,
     limiter,
     effects,
+    engine,
+    sources,
     drivers,
     userDrivers,
     close: async () => {
       if (registryTimer) clearTimeout(registryTimer);
+      engine.close();
       limiter.close();
       wled?.close();
       hub.close();

@@ -1,5 +1,5 @@
 // Settings defaults and validation of client patches (`settings` message) and of the stored file.
-import type { Hs, Palette, Settings, Theme } from './protocol.js';
+import type { Hs, Palette, Settings, SourceSetting, Theme } from './protocol.js';
 
 export const DEFAULT_MIN_INTERVAL_MS = 400;
 export const MIN_INTERVAL_FLOOR_MS = 50;
@@ -19,6 +19,8 @@ export function defaultSettings(): Settings {
     wizardDone: false,
     stripStops: {},
     palettes: [],
+    sources: {},
+    effectMaxHours: 6,
   };
 }
 
@@ -27,6 +29,25 @@ export class SettingsError extends Error {}
 const THEMES: Theme[] = ['auto', 'day', 'night'];
 const HEX = /^#[0-9a-f]{6}$/i;
 const ICON = /^[a-z][a-z0-9-]{0,31}$/;
+const ENTITY = /^[a-z_]+\.[a-z0-9_]+$/;
+
+function sourceSetting(x: unknown): SourceSetting {
+  if (!isObj(x)) throw new SettingsError('a source setting must be { name?, pinned?, hidden?, player? }');
+  const out: SourceSetting = {};
+  for (const [k, v] of Object.entries(x)) {
+    if (k === 'name') {
+      if (typeof v !== 'string') throw new SettingsError('source name must be a string');
+      if (v.trim()) out.name = v.trim().slice(0, 80);
+    } else if (k === 'pinned' || k === 'hidden') {
+      if (typeof v !== 'boolean') throw new SettingsError(`source ${k} must be true or false`);
+      out[k] = v;
+    } else if (k === 'player') {
+      if (typeof v !== 'string' || !/^media_player\.[a-z0-9_]+$/.test(v)) throw new SettingsError('source player must be a media_player entity id');
+      out.player = v;
+    } else throw new SettingsError(`unknown source setting ${k}`);
+  }
+  return out;
+}
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -108,6 +129,14 @@ export function applySettingsPatch(base: Settings, patch: unknown): Settings {
         break;
       case 'palettes':
         next.palettes = palettes(v);
+        break;
+      case 'sources':
+        if (isObj(v)) for (const k of Object.keys(v)) if (!ENTITY.test(k)) throw new SettingsError('sources keys are entity ids');
+        next.sources = mergeRecord(key, next.sources, v, sourceSetting);
+        break;
+      case 'effectMaxHours':
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 48) throw new SettingsError('effectMaxHours must be 0..48 (0 = never)');
+        next.effectMaxHours = v;
         break;
       default:
         throw new SettingsError(`unknown setting ${key}`);

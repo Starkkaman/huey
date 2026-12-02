@@ -74,6 +74,18 @@ export interface EffectState {
 
 export type Theme = 'auto' | 'day' | 'night';
 
+/** User tweaks of one colour source, by entity id (settings `sources`). */
+export interface SourceSetting {
+  /** Shown instead of the entity's name. */
+  name?: string;
+  /** Always listed (even when Huey does not detect colours on it), and listed first. */
+  pinned?: boolean;
+  /** Not listed. */
+  hidden?: boolean;
+  /** media_player whose pause holds a sync from this source (artwork sources use their own player). */
+  player?: string;
+}
+
 export interface Palette {
   name: string;
   colours: string[];
@@ -95,6 +107,10 @@ export interface Settings {
   /** Strip stop count (1..5) per light id. */
   stripStops: Record<string, number>;
   palettes: Palette[];
+  /** Colour sources: pin, rename, hide, or link a media player (per entity id). */
+  sources: Record<string, SourceSetting>;
+  /** Effects other than drift and sync stop after this many hours (0 = never). */
+  effectMaxHours: number;
 }
 
 /** One user driver file (docs/DRIVERS.md). ok = loaded; error = load error or the last runtime error. */

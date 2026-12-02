@@ -2,7 +2,8 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { buildDemoHouse, makeState, type DemoHouse, type HaState } from './fixture.js';
+import { buildDemoHouse, DEMO_SPEAKER, makeState, type DemoHouse, type HaState } from './fixture.js';
+import { DEMO_BANDS, makePicture, type Band, type PictureFormat } from './picture.js';
 import { startFakeWled, type FakeWled } from './wled.js';
 
 export interface FakeHaOptions {
@@ -13,6 +14,8 @@ export interface FakeHaOptions {
   token: string;
   /** Add the ESPHome "Demo Pixels" strip (see buildDemoHouse). */
   pixels?: boolean;
+  /** Add colour sources: a palette sensor and a media player with artwork (see buildDemoHouse). */
+  sources?: boolean;
 }
 
 export interface ServiceCall {
@@ -33,6 +36,10 @@ export interface FakeHa {
   failService: ((call: ServiceCall) => string | null) | null;
   getState(entityId: string): HaState | undefined;
   setState(entityId: string, state: string, attributes?: Record<string, unknown>): void;
+  /** New artwork for a media player: served at /api/media_player_proxy/<id>, entity_picture gets a new cache key. */
+  setPicture(entityId: string, bands: Band[], format?: PictureFormat): void;
+  /** Artwork requests served (by the proxy path, without query). */
+  pictureRequests: string[];
   close(): Promise<void>;
 }
 
@@ -63,7 +70,11 @@ function asList(v: unknown): string[] {
 export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
   const bindHost = opts.host ?? '127.0.0.1';
   const wled = await startFakeWled({ port: opts.wledPort ?? 0, host: bindHost });
-  const house = buildDemoHouse({ wledHost: wled.host, pixels: opts.pixels ?? false });
+  const house = buildDemoHouse({ wledHost: wled.host, pixels: opts.pixels ?? false, sources: opts.sources ?? false });
+  const pictures = new Map<string, { type: string; body: Buffer }>();
+  const pictureRequests: string[] = [];
+  let pictureCounter = 1;
+  if (opts.sources) pictures.set(DEMO_SPEAKER, { type: 'image/png', body: makePicture(DEMO_BANDS, 'png') });
   const states = new Map(house.states.map((s) => [s.entity_id, s]));
   const clients = new Set<Client>();
   const calls: ServiceCall[] = [];
@@ -197,6 +208,15 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
       return null;
     }
     // Recorded in `calls`; nothing else happens (no broker, no device behind them).
+    if (domain === 'media_player' && ['media_play', 'media_pause', 'media_play_pause', 'media_stop'].includes(service)) {
+      for (const id of ids) {
+        const cur = states.get(id);
+        if (!cur) continue;
+        const next = service === 'media_play' ? 'playing' : service === 'media_pause' ? 'paused' : service === 'media_stop' ? 'idle' : cur.state === 'playing' ? 'paused' : 'playing';
+        setState(id, next, cur.attributes);
+      }
+      return null;
+    }
     if (domain === 'mqtt' && service === 'publish') return typeof data.topic === 'string' && data.topic ? null : 'topic is required';
     if (domain === 'esphome' && states.has('light.demo_pixels') && service.startsWith('demo_pixels_')) return null;
     return `Service ${domain}.${service} not found`;
@@ -270,7 +290,24 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
     }
   };
 
-  const server = http.createServer((_req, res) => {
+  // HTTP API subset: artwork through the media player proxy, with the same token as the websocket.
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    const m = /^\/api\/media_player_proxy\/([a-z0-9_.]+)$/.exec(url.pathname);
+    if (m) {
+      if (req.headers.authorization !== `Bearer ${opts.token}`) {
+        res.writeHead(401).end();
+        return;
+      }
+      const pic = pictures.get(m[1]!);
+      pictureRequests.push(url.pathname);
+      if (!pic) {
+        res.writeHead(404).end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': pic.type, 'content-length': pic.body.length }).end(pic.body);
+      return;
+    }
     res.writeHead(404);
     res.end();
   });
@@ -309,6 +346,12 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
     calls,
     getState: (id: string) => states.get(id),
     setState,
+    pictureRequests,
+    setPicture: (entityId: string, bands: Band[], format: PictureFormat = 'png') => {
+      pictures.set(entityId, { type: format === 'png' ? 'image/png' : 'image/jpeg', body: makePicture(bands, format) });
+      const cur = states.get(entityId);
+      setState(entityId, cur?.state ?? 'playing', { ...(cur?.attributes ?? {}), entity_picture: `/api/media_player_proxy/${entityId}?cache=${++pictureCounter}` });
+    },
     close: async () => {
       for (const c of clients) c.ws.terminate();
       wss.close();

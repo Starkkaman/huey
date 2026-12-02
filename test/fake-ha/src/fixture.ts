@@ -167,7 +167,7 @@ function areaName(id: string): string {
 
 /** Build a fresh Demo House. `wledHost` is where the fake WLED JSON API listens (e.g. "127.0.0.1:8125").
  * `pixels` adds "Demo Pixels", an ESPHome addressable strip in the studio (user driver tests). */
-export function buildDemoHouse(opts: { wledHost?: string; pixels?: boolean } = {}): DemoHouse {
+export function buildDemoHouse(opts: { wledHost?: string; pixels?: boolean; sources?: boolean } = {}): DemoHouse {
   const wledHost = opts.wledHost ?? '127.0.0.1:8125';
   const areas: AreaEntry[] = AREAS.map(([area_id, name, icon]) => ({
     area_id,
@@ -366,6 +366,7 @@ export function buildDemoHouse(opts: { wledHost?: string; pixels?: boolean } = {
   }
 
   if (opts.pixels) addDemoPixels(configEntries, devices, entities, states);
+  if (opts.sources) addColourSources(entities, states);
 
   return { areas, devices, entities, configEntries, states, scenes };
 }
@@ -413,6 +414,42 @@ function addDemoPixels(configEntries: ConfigEntry[], devices: DeviceEntry[], ent
       hs_color: [312, 76],
       effect: 'None',
       effect_list: ['None', 'Rainbow', 'Twinkle'],
+    }),
+  );
+}
+
+export const DEMO_SPEAKER = 'media_player.living_room_speaker';
+export const DEMO_PALETTE_SENSOR = 'sensor.demo_palette';
+
+/**
+ * Colour sources for sync: a sensor whose `palette` attribute holds hex colours, and a media player whose
+ * entity_picture the fake HA serves (server.ts: /api/media_player_proxy/<entity id>, PNG by default).
+ */
+function addColourSources(entities: EntityEntry[], states: HaState[]) {
+  const entity = (entity_id: string, platform: string, name: string): EntityEntry => ({
+    entity_id,
+    id: `ent_${entity_id.replace(/\W/g, '_')}`,
+    name: null,
+    original_name: name,
+    platform,
+    device_id: null,
+    area_id: null,
+    config_entry_id: null,
+    disabled_by: null,
+    hidden_by: null,
+    entity_category: null,
+    icon: null,
+    labels: [],
+  });
+  entities.push(entity(DEMO_PALETTE_SENSOR, 'template', 'Demo Palette'), entity(DEMO_SPEAKER, 'demo', 'Living Room Speaker'));
+  states.push(
+    makeState(DEMO_PALETTE_SENSOR, 'ok', { friendly_name: 'Demo Palette', palette: ['#e04030', '#30a0e0', '#f0c020'] }),
+    makeState(DEMO_SPEAKER, 'playing', {
+      friendly_name: 'Living Room Speaker',
+      media_title: 'Demo Song',
+      media_artist: 'Demo Band',
+      entity_picture: `/api/media_player_proxy/${DEMO_SPEAKER}?cache=1`,
+      supported_features: 152463,
     }),
   );
 }

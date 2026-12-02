@@ -3,10 +3,11 @@
 import type { WebSocket } from 'ws';
 import type { DriverCommand } from './drivers/types.js';
 import type { EffectRegistry } from './effects.js';
+import { EFFECT_NAMES } from './engine/builtins.js';
 import type { RateLimiter, Clock } from './limiter.js';
 import type { Live } from './live.js';
 import { log } from './log.js';
-import type { DriverStatus, EffectParams, Hs, LightPatch, ServerMessage, Settings } from './protocol.js';
+import type { ColourSource, DriverStatus, EffectParams, Hs, LightPatch, ServerMessage, Settings, Snapshot } from './protocol.js';
 import { applySettingsPatch, MAX_STOPS, parseHs, SettingsError } from './settings.js';
 import type { Store } from './store.js';
 
@@ -26,6 +27,10 @@ export interface HubDeps {
   clock: Clock;
   /** User drivers (absent when no drivers folder is configured). */
   drivers?: { status(): DriverStatus[]; load(): Promise<unknown> };
+  /** Colour sources (engine/sources.ts); 'list' when they change. */
+  sources?: { list(): ColourSource[]; on(event: 'list', fn: () => void): unknown };
+  /** Called after settings changed. */
+  onSettings?: () => void;
 }
 
 class BadRequest extends Error {}
@@ -96,6 +101,14 @@ export class Hub {
       this.scheduleFlush();
     });
     d.effects.on('change', () => this.broadcast({ type: 'effects', effects: d.effects.list() }));
+    d.sources?.on('list', () => {
+      this.needSnapshot = true;
+      this.scheduleFlush();
+    });
+  }
+
+  private snapshot(): Snapshot {
+    return { ...this.d.live.snapshot(this.d.effects.list()), sources: this.d.sources?.list() ?? [] };
   }
 
   get settings(): Settings {
@@ -106,7 +119,7 @@ export class Hub {
     this.browsers.add(ws);
     ws.on('close', () => this.browsers.delete(ws));
     this.send(ws, { type: 'hello', version: VERSION, settings: this.settings, wizardDone: this.settings.wizardDone, drivers: this.driverStatus() });
-    this.send(ws, { type: 'snapshot', ...this.d.live.snapshot(this.d.effects.list()) });
+    this.send(ws, { type: 'snapshot', ...this.snapshot() });
     ws.on('message', (raw) => {
       let msg: unknown;
       try {
@@ -166,7 +179,7 @@ export class Hub {
     if (this.needSnapshot) {
       this.needSnapshot = false;
       this.patches.clear();
-      this.broadcast({ type: 'snapshot', ...this.d.live.snapshot(this.d.effects.list()) });
+      this.broadcast({ type: 'snapshot', ...this.snapshot() });
     } else if (this.patches.size) {
       const lights = [...this.patches.values()];
       this.patches.clear();
@@ -288,6 +301,7 @@ export class Hub {
       }
       case 'effectStart': {
         const effect = str(msg.effect, 'effect');
+        if (!EFFECT_NAMES.includes(effect)) throw new BadRequest(`unknown effect: ${effect}`);
         const ids = this.knownLights(msg.lightIds);
         for (const l of ids) limiter.cancel(l);
         const run = effects.start(effect, ids, params(msg.params));
@@ -319,6 +333,7 @@ export class Hub {
     await this.d.store.update({ settings: next });
     this.broadcast({ type: 'settings', settings: next, drivers: this.driverStatus() });
     this.d.live.refresh();
+    this.d.onSettings?.();
   }
 
   private async saveStops(patch: Record<string, Hs[]>) {
