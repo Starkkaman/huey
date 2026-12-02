@@ -35,7 +35,7 @@ interface Sent {
   cmd: DriverCommand;
 }
 
-function harness(lightList: Light[], o: { settings?: Partial<Settings>; fetchImage?: (url: string) => Promise<Uint8Array>; saved?: PersistedRun[]; clock?: FakeClock } = {}) {
+function harness(lightList: Light[], o: { settings?: Partial<Settings>; fetchImage?: (url: string) => Promise<Uint8Array>; saved?: PersistedRun[]; clock?: FakeClock; sendMs?: number } = {}) {
   const clock = o.clock ?? new FakeClock();
   const lights = new Map(lightList.map((l) => [l.id, l]));
   const settings: Settings = { ...defaultSettings(), ...o.settings };
@@ -47,7 +47,11 @@ function harness(lightList: Light[], o: { settings?: Partial<Settings>; fetchIma
   const limiter = new RateLimiter({
     clock,
     intervalFor: interval,
-    send: async (cmd) => void sent.push({ t: clock.now(), cmd }),
+    send: async (cmd) => {
+      sent.push({ t: clock.now(), cmd });
+      // sendMs: each command stays in flight this long (the light is busy in the limiter).
+      if (o.sendMs) await new Promise<void>((r) => clock.setTimeout(r, o.sendMs!));
+    },
     onError: () => undefined,
   });
   let states = new Map<string, HaState>();
@@ -90,7 +94,7 @@ const inRange = (cmd: DriverCommand) => {
 };
 
 describe('drift', () => {
-  it('takes lapMin for one lap, one step per ≥ 2 s with transition = gap', async () => {
+  it('takes lapMin for one lap, one step per ≥ 2 s with transition = 0.85 × gap', async () => {
     const h = harness([bulb('light.a', 'r1')]);
     h.start('drift', ['light.a'], { lapMin: 1, spread: 'together' });
     await h.clock.advance(61_000);
@@ -98,11 +102,25 @@ describe('drift', () => {
     expect(list.length).toBeGreaterThanOrEqual(29);
     for (const g of gaps(list)) expect(g).toBeGreaterThanOrEqual(2000);
     for (const s of list) {
-      expect(s.cmd.transition).toBe(2);
-      // Each step lands where the hue should be at the end of its transition.
+      expect(s.cmd.transition).toBe(1.7);
+      // Each step lands where the hue should be at the end of its gap (the transition gets there a little early).
       const want = ((360 * (s.t + 2000)) / 60_000) % 360;
       expect(Math.abs(hueDelta(want, s.cmd.hs![0]))).toBeLessThan(0.5);
     }
+  });
+
+  it('transition ratio per driver (settings.rateLimits.transitionRatio), at least 0.4 s', async () => {
+    const h = harness([bulb('light.a', 'r1'), strip('light.s', 'r1')], { settings: { rateLimits: { drivers: {}, lights: {}, transitionRatio: { 'ha-light': 0.5, wled: 0.1 } } } });
+    h.start('drift', ['light.a', 'light.s'], { lapMin: 1, spread: 'together' });
+    await h.clock.advance(10_000);
+    expect(new Set(h.of('light.a').map((s) => s.cmd.transition))).toEqual(new Set([1])); // 0.5 × 2 s
+    expect(new Set(h.of('light.s').map((s) => s.cmd.transition))).toEqual(new Set([0.4])); // 0.1 × 2 s → the 0.4 s floor
+    // An effect's own smaller factor still wins (candle: 0.8 × the gap < 0.85).
+    const c = harness([bulb('light.a', 'r1')]);
+    c.start('candle', ['light.a'], { speed: 0.5 });
+    await c.clock.advance(20_000);
+    const list = c.of('light.a');
+    for (const [i, g] of gaps(list).entries()) expect(list[i]!.cmd.transition).toBeCloseTo(Math.max(0.4, (0.8 * g) / 1000), 1);
   });
 
   it('slow laps step one degree at a time', async () => {
@@ -112,7 +130,7 @@ describe('drift', () => {
     const list = h.of('light.a');
     expect(gaps(list)).toEqual([20_000, 20_000, 20_000]);
     expect(list.map((s) => Math.round(s.cmd.hs![0]))).toEqual([101, 102, 103, 104]);
-    expect(list[0]!.cmd.transition).toBe(20);
+    expect(list[0]!.cmd.transition).toBe(17);
   });
 
   it('staggered spreads the phase across rooms; together keeps them in step', async () => {
@@ -196,7 +214,7 @@ describe('built-ins', () => {
     expect(Math.max(...b)).toBe(1);
     expect(Math.min(...b)).toBeLessThan(0.2);
     expect(gaps(list).every((g) => g === 5000)).toBe(true);
-    expect(list[0]!.cmd.transition).toBe(5);
+    expect(list[0]!.cmd.transition).toBe(4.25);
   });
 
   it('party hops ≥ 90° at most once a second; rainbow walks the hue across lights', async () => {
@@ -309,6 +327,36 @@ describe('strips', () => {
     h.effects.stop(runId);
     await h.clock.advance(10);
     expect(h.of('light.s').map((s) => s.cmd.stops)).toEqual([[[0, 1], [120, 1], [240, 1]]]);
+  });
+
+  it('a strip leaving a native run while busy gets its stops back after the busy command (coalesced)', async () => {
+    const STOPS = [[0, 1], [120, 1], [240, 1]];
+    for (const leave of ['effectStop', 'set brightness', 'set hs', 'stops'] as const) {
+      const h = harness([strip('light.s', 'r1')], { sendMs: 500 });
+      const runId = h.start('native', ['light.s'], { fx: 'Rainbow' });
+      await h.clock.advance(10);
+      h.limiter.submit({ lightId: 'light.s', on: true }); // e.g. a power command, still in flight below
+      await h.clock.advance(10);
+      expect(h.limiter.busy('light.s')).toBe(true);
+      // What the hub does: leave the run first, then queue the direct command.
+      if (leave === 'effectStop') h.effects.stop(runId);
+      else h.effects.removeLights(['light.s']);
+      if (leave === 'set brightness') h.limiter.submit({ lightId: 'light.s', brightness: 0.3 });
+      if (leave === 'set hs') h.limiter.submit({ lightId: 'light.s', hs: [60, 0.5] });
+      if (leave === 'stops') h.limiter.submit({ lightId: 'light.s', stops: [[300, 1], [30, 1]] });
+      expect(h.of('light.s')).toHaveLength(1); // only the busy command so far
+      await h.clock.advance(1000);
+      const after = h.of('light.s').slice(1).map((s) => s.cmd);
+      expect(after, leave).toHaveLength(1); // one coalesced command behind the busy one
+      const want = {
+        effectStop: { stops: STOPS },
+        'set brightness': { stops: STOPS, brightness: 0.3 },
+        'set hs': { stops: [[60, 0.5], [120, 1], [240, 1]] },
+        stops: { stops: [[300, 1], [30, 1]] },
+      }[leave];
+      expect(after[0], leave).toMatchObject(want);
+      expect(after[0]!.hs, leave).toBeUndefined();
+    }
   });
 });
 

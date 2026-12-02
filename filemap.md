@@ -94,7 +94,8 @@ test/fake-ha/ — fake Home Assistant for dev and tests
   src/wled.ts — fake WLED JSON API (/json/state, /json/info, /json/eff, /json/pal)
                   registries; failService hook for tests)
   src/wled.ts — fake WLED JSON API (/json/state, /json/info, /json/eff, /json/pal, /upload + uploaded files;
-                options: firmware version, segments, palette list, white; `down` = unreachable)
+                options: firmware version, segments, palette list, white, `gradient` start (3 colours in Color Gradient;
+                used by main.ts); `down` = unreachable)
   fixture.ts/server.ts option `sources`: a palette sensor + a media player with artwork
                 (HTTP /api/media_player_proxy/<id> with the token, setPicture, media_play/pause services)
   src/picture.ts — test artwork (colour bands as PNG/JPEG) served by the fake HA's media player proxy
@@ -102,9 +103,10 @@ test/fake-ha/ — fake Home Assistant for dev and tests
   test/ — vitest: scenes, events, fake WLED
 
 test/ui/ — Playwright UI tests vs the dev stack (run: pw-node --test test/ui/ui.test.mjs)
-  stack.mjs — starts fake HA + server + Vite on spare ports (node test/ui/stack.mjs keeps it up); exposes ports, data dir, token
+  stack.mjs — starts fake HA + server + Vite on spare ports (ready when Vite and the server's HA link are up) (node test/ui/stack.mjs keeps it up); exposes ports, data dir, token
   ui.test.mjs — rooms, selection/Undo, no-shift, ring spin (fake-HA hues + setMany), strip stops (stored / not supported yet),
-                Strip tab, OKLab arc hull, a11y/layout, fast drag vs rate limit, settings round-trip + hidden lights, effect params
+                Strip tab, OKLab arc hull, a11y/layout, fast drag vs rate limit, settings round-trip + hidden lights, effect params,
+                every effect button starts without an error
   wizard.test.mjs — setup wizard (skip, hide lights, icons, preview sends nothing, Done) and Settings (Test toast, room order), a11y/layout
 
 tools/dev.mjs — npm run dev: fake HA + server (tsx watch) + Vite

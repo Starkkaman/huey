@@ -40,6 +40,9 @@ export interface FakeWledOptions {
   /** leds.cct / leds.rgbw in /json/info. */
   cct?: boolean;
   rgbw?: boolean;
+  /** Start every segment on a 3-colour gradient ("Palette" effect, speed 0, "* Color Gradient") instead of a solid
+   * colour (dev and UI stacks: a strip that shows 3 stops when read back). */
+  gradient?: boolean;
 }
 
 export interface FakeWledUpload {
@@ -65,10 +68,16 @@ export interface FakeWled {
   close(): Promise<void>;
 }
 
-function initialState(segments = 1): WledState {
+/** Colours of the `gradient` start state: the HA entity's warm orange first, then pink and violet. */
+export const WLED_GRADIENT_COLOURS = [[255, 120, 40], [255, 40, 120], [120, 40, 255]];
+
+function initialState(segments = 1, gradient = false, palettes = WLED_PALETTES): WledState {
   const seg: WledSegment[] = [];
+  const look = gradient
+    ? { col: WLED_GRADIENT_COLOURS.map((c) => [...c]), fx: WLED_EFFECTS.indexOf('Palette'), sx: 0, pal: Math.max(0, palettes.indexOf('* Color Gradient')) }
+    : { col: [[255, 120, 40], [0, 0, 0], [0, 0, 0]], fx: 0, sx: 128, pal: 0 };
   for (let id = 0; id < Math.max(1, segments); id++) {
-    seg.push({ id, start: id * 60, stop: id * 60 + 60, len: 60, on: true, bri: 255, col: [[255, 120, 40], [0, 0, 0], [0, 0, 0]], fx: 0, sx: 128, ix: 128, pal: 0 });
+    seg.push({ id, start: id * 60, stop: id * 60 + 60, len: 60, on: true, bri: 255, ix: 128, ...look, col: look.col.map((c) => [...c]) });
   }
   return { on: true, bri: 128, transition: 7, seg };
 }
@@ -128,7 +137,7 @@ export async function startFakeWled(opts: FakeWledOptions = {}): Promise<FakeWle
   const fake: FakeWled = {
     port: 0,
     host: '',
-    state: initialState(opts.segments),
+    state: initialState(opts.segments, opts.gradient, palettes),
     posts: [],
     uploads: [],
     files: new Map(),

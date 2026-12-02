@@ -16,6 +16,8 @@ export interface FakeHaOptions {
   pixels?: boolean;
   /** Add colour sources: a palette sensor and a media player with artwork (see buildDemoHouse). */
   sources?: boolean;
+  /** Start the fake WLED strip on a 3-colour Color Gradient instead of a solid colour (FakeWledOptions.gradient). */
+  wledGradient?: boolean;
 }
 
 export interface ServiceCall {
@@ -69,7 +71,7 @@ function asList(v: unknown): string[] {
 
 export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
   const bindHost = opts.host ?? '127.0.0.1';
-  const wled = await startFakeWled({ port: opts.wledPort ?? 0, host: bindHost });
+  const wled = await startFakeWled({ port: opts.wledPort ?? 0, host: bindHost, gradient: opts.wledGradient ?? false });
   const house = buildDemoHouse({ wledHost: wled.host, pixels: opts.pixels ?? false, sources: opts.sources ?? false });
   const pictures = new Map<string, { type: string; body: Buffer }>();
   const pictureRequests: string[] = [];

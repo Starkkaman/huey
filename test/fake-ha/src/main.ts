@@ -8,6 +8,8 @@ const fake = await startFakeHa({
   token: process.env.FAKE_HA_TOKEN ?? 'dev-token',
   // FAKE_HA_SOURCES=1 adds colour sources for sync (a palette sensor and a media player with artwork).
   sources: process.env.FAKE_HA_SOURCES === '1',
+  // The strip starts on 3 colours in Color Gradient, so its read-back shows 3 stops (a solid strip reads back as 1).
+  wledGradient: true,
 });
 console.log(`fake HA on ${fake.url}, fake WLED on http://${fake.wled.host}`);
 

@@ -81,6 +81,10 @@ describe('WLED strips end to end', () => {
     expect(app.live.light(STRIP)?.caps.maxStops).toBeUndefined();
     fake.wled.down = false;
     await until(() => app.live.light(STRIP)?.kind === 'strip');
-    expect(patches().at(-1)).toMatchObject({ kind: 'strip' });
+    // The live model flips first; the hub sends its patch on the next batch (≤ 10/s), so wait for the browser side.
+    // A later patch may carry only stops (read-back), so look at the last one that carries a kind.
+    const lastKind = () => patches().filter((p) => p.kind !== undefined).at(-1)?.kind;
+    await until(() => lastKind() === 'strip');
+    expect(lastKind()).toBe('strip');
   });
 });

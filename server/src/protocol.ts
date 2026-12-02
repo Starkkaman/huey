@@ -101,8 +101,9 @@ export interface Settings {
   hiddenLights: string[];
   roomOrder: string[];
   hiddenRooms: string[];
-  /** Minimum interval in ms between commands, per driver id and per light id (light wins). */
-  rateLimits: { drivers: Record<string, number>; lights: Record<string, number> };
+  /** Minimum interval in ms between commands, per driver id and per light id (light wins). transitionRatio: share
+   * of an effect step's gap its transition takes, per driver id (0.1..1, default 0.85). */
+  rateLimits: { drivers: Record<string, number>; lights: Record<string, number>; transitionRatio?: Record<string, number> };
   wizardDone: boolean;
   /** Strip stop count (1..5) per light id. */
   stripStops: Record<string, number>;

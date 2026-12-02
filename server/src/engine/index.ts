@@ -34,7 +34,7 @@ export interface EngineDeps {
   clock: Clock;
   effects: EffectRegistry;
   lights: EngineLights;
-  limiter: { submit(cmd: DriverCommand): void; cancel(lightId: string): void; busy(lightId: string): boolean };
+  limiter: { submit(cmd: DriverCommand): void; cancel(lightId: string): void };
   sources: Sources;
   /** WLED native effect (absent without a WLED driver). */
   native?: (lightId: string, effect: NativeEffect) => Promise<void>;
@@ -54,6 +54,11 @@ const RETRY_MS = 1000;
 /** How long a WLED light may still be loading its caps before it is treated as a plain bulb. */
 const WLED_WAIT_TRIES = 10;
 const SYNC_FLOOR_MS = 2000;
+/** Share of a step's gap its transition takes, per driver via settings.rateLimits.transitionRatio: a transition as
+ * long as the gap runs into the next command, which makes some (Zigbee) bulbs stutter. */
+export const DEFAULT_TRANSITION_RATIO = 0.85;
+/** Shortest gap-derived transition (s); never longer than the gap itself. */
+export const MIN_TRANSITION_S = 0.4;
 
 type Mode = 'steps' | 'native' | 'sync' | 'skip';
 
@@ -210,9 +215,10 @@ export class Engine {
     run.tasks.delete(task.id);
     this.gate.cancel(task.id);
     this.d.limiter.cancel(task.id);
-    if (task.mode === 'native' && !claimedElsewhere && !this.d.limiter.busy(task.id)) {
+    if (task.mode === 'native' && !claimedElsewhere) {
       // Stop the strip's own animation: back to its stored gradient (or its colour as a solid stop). Queued
-      // first, so a direct command that took the strip out of the run lands after it.
+      // first, so a direct command that took the strip out of the run lands after it (or coalesces into it).
+      // When the light is busy (a command in flight), the limiter queues it behind that command.
       const l = this.d.lights.light(task.id);
       const stops = this.d.storedStops(task.id) ?? l?.stops ?? (l?.hs ? [l.hs] : undefined);
       if (stops?.length) this.d.limiter.submit({ lightId: task.id, stops: stops.slice(0, l?.caps.maxStops ?? stops.length) });
@@ -369,10 +375,19 @@ export class Engine {
     const dur = def.durationMs?.(p);
     const progress = dur ? clamp01((now + gap - run.startedAt) / dur) : 0;
     const s = def.step(p, ctx, now + gap - task.t0, progress);
-    const cmd = this.command(l, ctx, s, s.transitionS ?? (gap * (def.transitionFactor ?? 1)) / 1000);
+    const cmd = this.command(l, ctx, s, s.transitionS ?? this.glide(task.id, gap, def.transitionFactor));
     if (cmd) this.send(cmd);
     if (dur && progress >= 1) task.done = true;
     else this.schedule(run, task, gap);
+  }
+
+  /** Transition (s) for a step gap: ratio × gap (the driver's transitionRatio, else 0.85; an effect's own smaller
+   * factor wins), at least MIN_TRANSITION_S and never longer than the gap. */
+  private glide(id: string, gapMs: number, factor = 1): number {
+    const driver = this.d.lights.driverId(id);
+    const ratio = (driver !== undefined ? this.d.settings().rateLimits.transitionRatio?.[driver] : undefined) ?? DEFAULT_TRANSITION_RATIO;
+    const gap = gapMs / 1000;
+    return Math.min(gap, Math.max(MIN_TRANSITION_S, gap * Math.min(factor, ratio)));
   }
 
   /** A step → a driver command for this light's capabilities (null when there is nothing it can show). */
@@ -478,7 +493,7 @@ export class Engine {
         cs.push(c);
         if (k === 0) b = c.brightness;
       }
-      const cmd = this.command(l, ctx, { colours: cs, brightness: b }, gap / 1000);
+      const cmd = this.command(l, ctx, { colours: cs, brightness: b }, this.glide(task.id, gap));
       if (cmd) this.send(cmd);
     }
     this.schedule(run, task, gap);
