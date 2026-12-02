@@ -125,9 +125,9 @@ describe('engine end to end', () => {
   it('runs the strip twin natively and a native effect with a palette by name', async () => {
     const r = await c.req({ type: 'effectStart', effect: 'candle', lightIds: [LEFT, STRIP], params: { speed: 0.5, intensity: 1 } });
     const fire = WLED_EFFECTS.indexOf('Fire 2012');
-    await until(() => fake.wled.posts.some((p) => JSON.stringify(p) === JSON.stringify({ seg: [{ id: 0, fx: fire, sx: 128, ix: 255 }] })));
+    await until(() => fake.wled.posts.some((p) => JSON.stringify(p) === JSON.stringify({ seg: [{ id: 0, fx: fire, sx: 128, ix: 255, frz: false }] })));
     const n = await c.req({ type: 'effectStart', effect: 'native', lightIds: [STRIP], params: { fx: 'Rainbow', speed: 200, intensity: 90, palette: 'Lava' } });
-    await until(() => fake.wled.posts.some((p) => JSON.stringify(p) === JSON.stringify({ seg: [{ id: 0, fx: WLED_EFFECTS.indexOf('Rainbow'), sx: 200, ix: 90, pal: WLED_PALETTES.indexOf('Lava') }] })));
+    await until(() => fake.wled.posts.some((p) => JSON.stringify(p) === JSON.stringify({ seg: [{ id: 0, fx: WLED_EFFECTS.indexOf('Rainbow'), sx: 200, ix: 90, pal: WLED_PALETTES.indexOf('Lava'), frz: false }] })));
     expect((c.last('effects')!.effects as EffectState[]).find((e) => e.runId === n.runId)).toMatchObject({ effect: 'native', native: true, lightIds: [STRIP] });
     // The candle run kept its bulb.
     expect((c.last('effects')!.effects as EffectState[]).find((e) => e.runId === r.runId)?.lightIds).toEqual([LEFT]);

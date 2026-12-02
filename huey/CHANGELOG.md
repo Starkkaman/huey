@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.5
+
+- Fix: 4–5 colour WLED gradients no longer pop between dragging and letting go, and the strip no longer flashes
+  white. The LED-by-LED painting Huey shows while you drag is now the final look: no custom palette is uploaded to
+  the strip's flash any more. Going back to 1–3 colours, a solid colour or an effect unfreezes the strip in the
+  same write.
+- Known limit: WLED doesn't save LEDs painted one by one, so a restart or power cut forgets a 4–5 colour gradient
+  (1–3 colours survive). Huey paints it again once when the strip comes back on.
+
 ## 0.1.4
 
 - Fix: a WLED strip no longer flashes black when you change a 4–5 colour gradient. The live preview keeps the
