@@ -348,6 +348,47 @@ describe('Huey setup wizard and settings', () => {
     await p.context().close();
   });
 
+  for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {
+    it(`7b. Try it at ${w}x${h}: an open room sheet sits above the ring and hint, the panel clear of it`, async () => {
+      const p = await open(w, h);
+      await toStep(p, 4);
+      for (let i = 0; i < 3; i++) await p.click('#wzTipN');
+      await waitText(p, '.wz-tipt p', /^Pick two rooms .* spin/, 'the spin tip says how to get two dots first');
+      const hint = () => p.$eval('.whint', (e) => ({ shown: getComputedStyle(e).display !== 'none', sw: e.scrollWidth, cw: e.clientWidth, txt: e.textContent }));
+      const h0 = await hint();
+      assert.ok(h0.shown, 'the hint shows with nothing picked');
+      assert.ok(h0.sw <= h0.cw, `the hint is not truncated (${h0.sw} > ${h0.cw})`);
+      assert.equal(await p.$eval('#wzRing', (e) => e.hidden), false, 'the ring round the wheel');
+      // the Kitchen sheet: the row's chevron on tablets, a long press on the card on phones
+      if (await p.evaluate(() => document.body.classList.contains('tab'))) await p.click('#roomList .rr[data-room="kitchen"] .rr-more');
+      else {
+        const b = await p.$eval('#roomGrid .rcard[data-room="kitchen"] .rn', (e) => { e.scrollIntoView({ block: 'start' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+        await p.mouse.move(...b); await p.mouse.down(); await p.waitForTimeout(800); await p.mouse.up();
+      }
+      await p.waitForSelector('#bulbSheet.open');
+      let prev = ''; // the sheet slides in: wait until it stops moving
+      await waitFor(async () => { const r = JSON.stringify(await p.$eval('#bulbSheet', (e) => e.getBoundingClientRect())); const same = r === prev; prev = r; return same; }, T, 'the sheet to settle');
+      await p.waitForTimeout(100);
+      const g = await p.evaluate(() => {
+        const rect = (e) => e.getBoundingClientRect(), sh = document.querySelector('#bulbSheet'), sr = rect(sh);
+        const meet = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        const rows = [...sh.querySelectorAll('.brow')].map((r) => { const b = rect(r); const e = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return !!e && sh.contains(e); });
+        const ring = document.querySelector('#wzRing'), card = document.querySelector('#wz .wz-card');
+        const cardShown = getComputedStyle(card).visibility !== 'hidden';
+        return { rows, ringOver: !ring.hidden && meet(rect(ring), sr), cardOver: cardShown && meet(rect(card), sr), cardShown };
+      });
+      assert.ok(g.rows.length >= 3 && g.rows.every(Boolean), `the sheet's rows are on top (${g.rows})`);
+      assert.equal(g.ringOver, false, 'no ring over the sheet');
+      assert.equal(g.cardOver, false, 'the tour panel does not overlap the sheet');
+      assert.equal(g.cardShown, true, 'the tour panel found a free corner');
+      assert.equal((await hint()).shown, false, 'no hint while the sheet is open');
+      await p.click('#bDone');
+      await waitFor(async () => (await hint()).shown && !(await p.$eval('#wzRing', (e) => e.hidden)), T, 'the ring and hint back');
+      assert.equal(await p.$eval('#wz .wz-card', (e) => e.classList.contains('mini')), false, 'the full panel back');
+      await p.context().close();
+    });
+  }
+
   it('8. no console errors', () => {
     assert.deepEqual(errors, [], 'no console errors');
   });

@@ -2,13 +2,16 @@
 // into the white centre, spin the ring, pick a harmony, open Effects). A mark advances when its action is done, or
 // on "Next tip". Unless "Use my real lights" is on, the client is in preview mode: ws.ts drops every message that
 // would change a light, local predictions are kept alive, and lights switched on/off locally are put back after.
+// A tip that needs dots on the wheel says how to get them first (its `pick` text) until enough are there. While a
+// sheet or panel is open the ring and the wheel's hint hide, and the panel shrinks to its tip and moves to a corner
+// clear of the sheet (or hides when there is none).
 import { $, $$ } from './dom';
 import { S, changed } from './state';
-import { closeSheet } from './sheets';
+import { closeSheet, openSheetId } from './sheets';
 import type { ClientMessage } from './types';
 import { onRecv, onSend, previewing, setPreview } from './ws';
 
-interface Tip { text: string; target(): Rect | null }
+interface Tip { text: string; target(): Rect | null; need?: number; pick?: string } // need: dots on the wheel
 type Rect = { x: number; y: number; w: number; h: number; round?: boolean };
 const isTab = () => document.body.classList.contains('tab');
 const box = (e: Element | null | undefined): Rect | null => {
@@ -21,11 +24,16 @@ function wheelPart(f: number): Rect | null { // f = share of the wheel's radius 
   const R = (w.w / 2 - 34) * f + (f >= 1 ? 30 : 6), cx = w.x + w.w / 2, cy = w.y + w.h / 2;
   return { x: cx - R, y: cy - R, w: 2 * R, h: 2 * R, round: true };
 }
+const dots = () => $$('#wheel .puck:not(.hide), #wheel .spk').length;
+const tipText = (t: Tip) => (t.need && t.pick && dots() < t.need ? t.pick : t.text);
 const TIPS: Tip[] = [
   { text: 'Tap a room card to pick all its lights. Tap again to let go.', target: () => box(visible(isTab() ? '#roomList .rr-main' : '#roomGrid .rcard')) },
-  { text: 'Drag a dot round the ring to change its colour. Further out is richer.', target: () => wheelPart(1) },
-  { text: 'Drag a dot into the white centre for whites: warm on the left, cool on the right.', target: () => wheelPart(0.56) },
-  { text: 'With two or more dots, drag the empty ring to spin every colour at once.', target: () => wheelPart(1) },
+  { text: 'Drag a dot round the ring to change its colour. Further out is richer.', target: () => wheelPart(1),
+    need: 1, pick: 'Tap a room first, then drag one of its dots round the ring to change its colour.' },
+  { text: 'Drag a dot into the white centre for whites: warm on the left, cool on the right.', target: () => wheelPart(0.56),
+    need: 1, pick: 'Tap a room first, then drag a dot into the white centre for whites: warm on the left, cool on the right.' },
+  { text: 'With two or more dots, drag the empty ring to spin every colour at once.', target: () => wheelPart(1),
+    need: 2, pick: 'Pick two rooms (or a room with two lights), then drag the empty ring to spin every colour at once.' },
   { text: 'Pick a harmony to keep the colours in step as you drag.', target: () => box(visible('#harmBtns')) ?? box($('#optRow')) },
   { text: 'Open Effects for drift, colour sync and the built-in effects.', target: () => box($('#fxK')) },
 ];
@@ -65,7 +73,8 @@ export function leaveTour() {
   active = false; syncPreview();
   cancelAnimationFrame(raf); $('#wzRing').hidden = true;
   closeSheet();
-  const c = $('#wz').querySelector<HTMLElement>('.wz-card'); if (c) c.removeAttribute('data-at');
+  const c = $('#wz').querySelector<HTMLElement>('.wz-card'); if (c) { c.removeAttribute('data-at'); unpark(c); }
+  document.documentElement.classList.remove('wz-sheet');
 }
 
 export function renderTour(body: HTMLElement) {
@@ -74,7 +83,7 @@ export function renderTour(body: HTMLElement) {
     ${t ? '<button class="key" id="wzTipN">Next tip</button>' : ''}</div>
     <div class="wz-real"><span class="pill" id="wzPill">Preview — your lights won't change</span>
     <button class="swb" id="wzReal" role="switch" aria-checked="${real}"><span class="swl">Use my real lights</span><span class="sw"></span></button></div>`;
-  body.querySelector('p')!.textContent = t ? t.text : "That's the wheel. Next when you're ready.";
+  body.querySelector('p')!.textContent = t ? tipText(t) :"That's the wheel. Next when you're ready.";
   $('#wzPill').style.visibility = real ? 'hidden' : '';
   const nb = body.querySelector<HTMLElement>('#wzTipN'); if (nb) nb.onclick = () => advance(tip);
   $('#wzReal').onclick = () => { real = !real; syncPreview(); renderTour(body); };
@@ -85,6 +94,14 @@ let side = '';
 function place(newTip = false) {
   const card = $('#wz').querySelector<HTMLElement>('.wz-card')!, ring = $('#wzRing');
   const t = TIPS[tip]?.target() ?? null;
+  const tp = TIPS[tip], p = $('#wzBody').querySelector('.wz-tipt p');
+  if (tp && p && p.textContent !== tipText(tp)) p.textContent = tipText(tp);
+  // an open sheet: no ring or hint over it, and the panel shrinks into a free corner
+  const sid = openSheetId(), sh = sid ? $(sid) : null;
+  const sr = sh ? { x: sh.offsetLeft, y: sh.offsetTop, w: sh.offsetWidth, h: sh.offsetHeight } : null; // without the slide-in transform
+  document.documentElement.classList.toggle('wz-sheet', !!sr);
+  if (sr) { ring.hidden = true; park(card, sr); return; }
+  if (card.classList.contains('mini')) { unpark(card); newTip = true; }
   if (newTip) {
     // bring the target into view, then put the panel on the other half of the screen
     if (t && !isTab() && (t.y < 0 || t.y + t.h > innerHeight)) scrollBy(0, t.y + t.h / 2 - innerHeight / 2);
@@ -98,6 +115,21 @@ function place(newTip = false) {
     Object.assign(ring.style, { left: t.x - pad + 'px', top: t.y - pad + 'px', width: t.w + 2 * pad + 'px', height: t.h + 2 * pad + 'px' });
     ring.classList.toggle('round', !!t.round);
   }
+}
+/** Shrink the panel to its tip and put it in the first corner clear of the sheet; hide it when no corner is. */
+function park(card: HTMLElement, sr: Rect) {
+  if (!card.classList.contains('mini')) { card.classList.add('mini'); card.dataset.at = 'park'; }
+  const m = isTab() ? 12 : 8, nav = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--nav')) || 0;
+  const w = card.offsetWidth, h = card.offsetHeight, xs = [innerWidth - w - m, m], ys = [innerHeight - h - m, nav + m];
+  const hit = (x: number, y: number) => x < sr.x + sr.w && x + w > sr.x && y < sr.y + sr.h && y + h > sr.y;
+  let at: [number, number] | null = null;
+  for (const y of ys) for (const x of xs) if (!at && !hit(x, y)) at = [x, y];
+  card.style.visibility = at ? '' : 'hidden';
+  if (at) Object.assign(card.style, { left: at[0] + 'px', top: at[1] + 'px' });
+}
+function unpark(card: HTMLElement) {
+  card.classList.remove('mini');
+  for (const k of ['left', 'top', 'visibility'] as const) card.style[k] = '';
 }
 function frame() { if (!active) return; place(); raf = requestAnimationFrame(frame); }
 addEventListener('resize', () => { if (active) place(true); });

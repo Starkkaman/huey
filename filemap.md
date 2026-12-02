@@ -108,7 +108,7 @@ test/ui/ — Playwright UI tests vs the dev stack (run: pw-node --test test/ui/u
   ui.test.mjs — rooms, selection/Undo, no-shift, ring spin (fake-HA hues + setMany), strip stops (stored / not supported yet),
                 Strip tab, OKLab arc hull, a11y/layout, fast drag vs rate limit, settings round-trip + hidden lights, effect params,
                 every effect button starts without an error
-  wizard.test.mjs — setup wizard (skip, hide lights, icons, preview sends nothing, Done) and Settings (Test toast, room order), a11y/layout
+  wizard.test.mjs — setup wizard (skip, hide lights, icons, preview sends nothing, Done, tour vs an open sheet at 1440/1024/390) and Settings (Test toast, room order), a11y/layout
 
 tools/dev.mjs — npm run dev: fake HA + server (tsx watch) + Vite
 tools/privacy-check.sh — denylist + generic pattern scan of tree and git history
