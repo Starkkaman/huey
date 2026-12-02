@@ -1,6 +1,6 @@
 // Per-light rate limiter: at most one command in flight per light, commands coalesce to the latest wanted
 // state, and sends to one light are at least intervalFor(light) ms apart. When a command carries no
-// transition, one of about the interval is added so sparse updates glide.
+// transition, one of about the interval is added so sparse updates glide (marked autoTransition).
 import type { DriverCommand } from './drivers/types.js';
 
 export interface Clock {
@@ -114,7 +114,10 @@ export class RateLimiter {
     }
     const cmd = lane.pending;
     delete lane.pending;
-    if (cmd.transition === undefined && this.opts.autoTransition !== false && interval > 0) cmd.transition = interval / 1000;
+    if (cmd.transition === undefined && this.opts.autoTransition !== false && interval > 0) {
+      cmd.transition = interval / 1000;
+      cmd.autoTransition = true;
+    }
     lane.inFlight = true;
     lane.lastSent = now;
     let sending: Promise<void>;

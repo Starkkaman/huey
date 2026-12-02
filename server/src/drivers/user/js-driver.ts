@@ -4,6 +4,7 @@
 import { pathToFileURL } from 'node:url';
 import type { Light } from '../../model.js';
 import type { LightCaps } from '../../protocol.js';
+import { MAX_STOPS } from '../../settings.js';
 import { haCaps } from '../ha-light.js';
 import type { Driver, DriverCommand, DriverContext, DriverLog } from '../types.js';
 import { DriverConfigError, type JsDriverContext, type UserCommand, type UserDriverHost } from './types.js';
@@ -50,7 +51,7 @@ export function sanitizeCaps(v: unknown): LightCaps {
   if (!v || typeof v !== 'object') throw new Error('caps() must return { colour, white, brightness, maxStops?, effects? }');
   const c = v as Record<string, unknown>;
   const caps: LightCaps = { colour: c.colour === true, white: c.white === true, brightness: c.brightness === true };
-  if (typeof c.maxStops === 'number' && c.maxStops >= 1) caps.maxStops = Math.min(5, Math.floor(c.maxStops));
+  if (typeof c.maxStops === 'number' && c.maxStops >= 1) caps.maxStops = Math.min(MAX_STOPS, Math.floor(c.maxStops));
   if (Array.isArray(c.effects)) caps.effects = c.effects.filter((x): x is string => typeof x === 'string');
   if (Array.isArray(c.palettes)) caps.palettes = c.palettes.filter((x): x is string => typeof x === 'string');
   return caps;

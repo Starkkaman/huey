@@ -11,7 +11,7 @@ import type { ColourSource, DriverStatus, EffectParams, Hs, LightPatch, ServerMe
 import { applySettingsPatch, MAX_STOPS, parseHs, SettingsError } from './settings.js';
 import type { Store } from './store.js';
 
-export const VERSION = '0.1.5';
+export const VERSION = '0.1.6';
 /** Light patches go out at most this often (≤ 10 messages/s). */
 export const PATCH_INTERVAL_MS = 100;
 /** Test blink: on at full for this long, then restore. */

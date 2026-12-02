@@ -54,7 +54,7 @@ describe('RateLimiter', () => {
     const t = setup();
     t.limiter.submit({ lightId: 'light.a', hs: [10, 0.5] });
     await flush();
-    expect(t.sent).toEqual([{ at: 0, cmd: { lightId: 'light.a', hs: [10, 0.5], transition: 0.4 } }]);
+    expect(t.sent).toEqual([{ at: 0, cmd: { lightId: 'light.a', hs: [10, 0.5], transition: 0.4, autoTransition: true } }]);
   });
 
   it('keeps an explicit transition', async () => {
@@ -62,6 +62,7 @@ describe('RateLimiter', () => {
     t.limiter.submit({ lightId: 'light.a', brightness: 1, transition: 0 });
     await flush();
     expect(t.sent[0]?.cmd.transition).toBe(0);
+    expect(t.sent[0]?.cmd.autoTransition).toBeUndefined();
   });
 
   it('coalesces a burst to the latest wanted state and respects the min interval', async () => {
@@ -75,7 +76,7 @@ describe('RateLimiter', () => {
     await t.clock.advance(1000);
     expect(t.sent.map((s) => s.at)).toEqual([0, 400]);
     // Fields from earlier queued frames are kept; the hue is the latest.
-    expect(t.sent[1]?.cmd).toEqual({ lightId: 'light.a', hs: [20, 0.5], brightness: 0.7, transition: 0.4 });
+    expect(t.sent[1]?.cmd).toEqual({ lightId: 'light.a', hs: [20, 0.5], brightness: 0.7, transition: 0.4, autoTransition: true });
   });
 
   it('spaces sends to one light by the interval but runs lights independently', async () => {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.6
+
+- Fix: WLED strips now crossfade smoothly during Drift and the other effects, like the bulbs. Each step uses
+  WLED's own transition over the same time the bulbs fade; dragging on the wheel still changes the strip at once.
+- 4–5 colour gradients removed: they couldn't fade smoothly and could flicker. Strips take 1–3 colours; a saved 4–5
+  colour gradient comes back as its first 3 colours, and a strip still frozen by one unfreezes on the next change.
+
 ## 0.1.5
 
 - Fix: 4–5 colour WLED gradients no longer pop between dragging and letting go, and the strip no longer flashes

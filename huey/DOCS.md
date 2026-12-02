@@ -33,11 +33,9 @@ A full-screen colour wheel for every light in your home, opened from the Home As
 ## LED strips
 
 Strips show as a mini LED bar on their room card and as linked pucks on the wheel. With a strip selected,
-**Colours N** in the options row sets the number of gradient stops (1 = solid). WLED strips do 1–3 stops on any
-firmware and 4–5 stops on WLED 0.14 or newer; Huey finds out by itself. A 4–5 colour gradient is painted LED by
-LED (the strip shows exactly what you drag, nothing is written to the strip's flash memory), which freezes the
-segment in WLED until Huey sets 1–3 colours, a solid colour or an effect again. Brightness and on/off work as
-usual. Strips that only Home Assistant's `light` domain knows about act as single-colour lights unless a driver
+**Colours N** in the options row sets the number of gradient stops: 1 (solid), 2 or 3. During Drift and the other
+effects a WLED strip crossfades from step to step like the bulbs do (WLED's own transition); while you drag, it
+follows at once. Brightness and on/off work as usual. Strips that only Home Assistant's `light` domain knows about act as single-colour lights unless a driver
 adds more (see Drivers).
 
 ## Effects
@@ -105,10 +103,8 @@ your network. Nothing leaves your home.
   integration. Check the strip is powered and on the same network, and that its address in Home Assistant is
   current (Settings → Devices & services → WLED). Huey retries by itself and turns the strip back into a strip when it
   answers.
-- **A WLED strip lost its 4–5 colour gradient after a restart or power cut:** WLED doesn't save LEDs painted one
-  by one, so a restart forgets a 4–5 colour gradient (1–3 colour gradients survive). Huey paints it again once
-  when it sees the strip come back on; if it doesn't, pick the gradient again. In the WLED app a 4–5 colour
-  gradient shows the segment as frozen; unfreeze it there (or set 1–3 colours in Huey) to use WLED's own effects.
+- **A WLED strip still shows a 4–5 colour gradient from Huey 0.1.5 (frozen in the WLED app):** pick colours or an
+  effect for it in Huey; the first change unfreezes the segment.
 - **A driver doesn't load:** Settings → Drivers shows the error; fix the file and press **Reload drivers**.
 - **The page shows "Reconnecting…":** the add-on restarted or lost Home Assistant; it reconnects by itself. If it
   persists, check the add-on log.

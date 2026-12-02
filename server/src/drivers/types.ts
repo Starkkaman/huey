@@ -14,6 +14,9 @@ export interface DriverCommand {
   stops?: Hs[];
   /** Seconds. The rate limiter fills in ~min interval when absent. */
   transition?: number;
+  /** Set by the rate limiter when it filled in `transition` (the command asked for none, e.g. a direct drag): drivers
+   * that fade on their own (WLED's tt) treat the change as a plain one. */
+  autoTransition?: boolean;
   /** Different values per group member (member id → fields). Groups delegate these to the members' drivers. */
   perMember?: Record<string, Omit<DriverCommand, 'lightId' | 'perMember'>>;
 }

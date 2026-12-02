@@ -84,7 +84,7 @@ describe('user drivers against the fake HA', () => {
       { id: 'esphome-pixels', file: 'esphome-pixels.yaml', ok: true, lights: [PIXELS] },
     ] satisfies DriverStatus[]);
     const light = c.of('snapshot')[0]!.lights.find((l: Light) => l.id === PIXELS)!;
-    expect(light).toMatchObject({ driver: 'esphome-pixels', kind: 'strip', caps: { colour: true, white: false, maxStops: 5, effects: ['Rainbow', 'Twinkle'] } });
+    expect(light).toMatchObject({ driver: 'esphome-pixels', kind: 'strip', caps: { colour: true, white: false, maxStops: 3, effects: ['Rainbow', 'Twinkle'] } });
   });
 
   it('sends gradients through the ESPHome action and colours through light.turn_on', async () => {

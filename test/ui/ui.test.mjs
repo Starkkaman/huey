@@ -246,13 +246,17 @@ describe('Huey UI', () => {
     if (await stripIsStrip(p)) {
       assert.equal(await p.$$eval('.spk', (es) => es.length), 3, 'three stops by default');
       await p.evaluate(() => (window.__sent.length = 0));
-      for (const n of [5, 2, 1]) {
+      // Strips take 1–3 colours (since 0.1.6): the Colours picker offers 1, 2 and 3 only.
+      await p.click('#nKey');
+      assert.deepEqual(await p.$$eval('#nPop button', (es) => es.filter((e) => !e.hidden).map((e) => e.dataset.n)), ['1', '2', '3'], 'Colours picker max is 3');
+      await p.click('#nKey');
+      for (const n of [2, 3, 1]) {
         await p.click('#nKey'); await p.click(`#nPop [data-n="${n}"]`); await p.waitForTimeout(100);
         assert.equal(await p.$$eval('.spk', (es) => es.length), n, `${n} stop pucks`);
         assert.equal(await p.$eval('#nVal', (e) => e.textContent), String(n));
       }
       const stops = await sent(p, 'stops');
-      assert.deepEqual(stops.map((m) => m.stops.length), [5, 2, 1], 'one stops message per pick');
+      assert.deepEqual(stops.map((m) => m.stops.length), [2, 3, 1], 'one stops message per pick');
       assert.equal(stops.at(-1).lightId, 'light.tv_strip');
       assert.deepEqual((await sent(p, 'setMany')).filter((m) => m.items.some((i) => i.lightId === 'light.tv_strip')), [], 'no setMany next to stops');
       await waitFor(() => store()?.stops?.['light.tv_strip']?.length === 1, 3000, 'the server to store 1 stop');
@@ -308,7 +312,7 @@ describe('Huey UI', () => {
       return { want: [...lit, ...stops], got };
     });
     const cases = [['kitchen + studio + strip', async () => { await pickRoom(p, 'kitchen'); await pickRoom(p, 'studio'); await pickStrip(p); }]];
-    if (await stripIsStrip(p)) cases.unshift(['strip, 5 stops', async () => { await pickStrip(p); await p.click('#nKey'); await p.click('#nPop [data-n="5"]'); }]);
+    if (await stripIsStrip(p)) cases.unshift(['strip, 2 stops', async () => { await pickStrip(p); await p.click('#nKey'); await p.click('#nPop [data-n="2"]'); }]);
     for (const [name, steps] of cases) {
       await steps(); await p.waitForTimeout(300);
       const r = await read(), P = r.want.map(okLab), worst = Math.max(...r.got.map((c) => hullDist(okLab(c), P)));

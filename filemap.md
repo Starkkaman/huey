@@ -30,7 +30,7 @@ server/ — Node 22 + TS (ws, yaml)
   src/hub.ts — browser protocol: hello/snapshot, batched light patches (≤ 10/s), intents, test blink, toasts
   src/protocol.ts — wire types of docs/PROTOCOL.md (type-only; web may import them)
   src/live.ts — live model: internal model → wire rooms/lights/scenes, diffs → patches, structure changes
-  src/limiter.ts — per-light rate limiter (one in flight, coalescing, min interval, auto transition)
+  src/limiter.ts — per-light rate limiter (one in flight, coalescing, min interval, auto transition marked autoTransition)
   src/effects.ts — effect run registry (source of truth: runs, lights, params; restore after restart)
   src/engine/ — effects engine (docs/PROTOCOL.md → Engine notes):
     index.ts — scheduler: per-light step timers, native WLED twins, sync, progress/time limits, persist/resume
@@ -49,7 +49,7 @@ server/ — Node 22 + TS (ws, yaml)
                       yaml-driver.ts (schema, match, caps, actions), template.ts ({{ var }}), vars.ts,
                       js-driver.ts (.mjs import, ctx, timeout), types.ts
   src/drivers/ — driver interface (types.ts), registry (priority order), built-ins ha-light.ts and group.ts,
-                 wled.ts (WLED strips: gradients/custom palettes/native effects via the JSON API, read-back of stops)
+                 wled.ts (WLED strips: 1–3 stop gradients with tt fades/native effects via the JSON API, read-back of stops)
   src/ha.ts — HA websocket client (auth, reconnect, commands, subscribeEvents/subscribeEntities, callService, registries)
   src/ha-types.ts — HA reply shapes (type-only, shared with web)
   src/model.ts — registries + states → internal rooms, lights, scenes (areas, capabilities, groups, WLED host)
@@ -94,11 +94,10 @@ test/fake-ha/ — fake Home Assistant for dev and tests
                   recorded mqtt.publish / esphome.demo_pixels_* calls, registries; failService hook for tests)
   src/wled.ts — fake WLED JSON API (/json/state, /json/info, /json/eff, /json/pal)
                   registries; failService hook for tests)
-  src/wled.ts — fake WLED JSON API (/json/state, /json/info, /json/eff, /json/pal, /json/palx pages, /json/fxdata,
-                /upload + uploaded files; options: firmware version, segments, palette list, white, `gradient` start
-                (3 colours in Color Gradient; used by main.ts), `paletteIds` legacy 255 − N / wled16 200 + N
-                (default by version); `leds` per segment; per-LED "i" writes freeze a segment (`frz`), kept in
-                `painted`; `render(seg)` = the LEDs a segment shows; `down` = unreachable)
+  src/wled.ts — fake WLED JSON API (/json/state, /json/info, /json/eff, /json/pal, /json/fxdata; options: firmware
+                version, segments, palette list, white, `gradient` start (3 colours in Color Gradient; used by
+                main.ts); `leds` per segment; a segment can be frozen (`frz`, cleared by frz: false); `tts` = each
+                post's tt; `render(seg)` = the LEDs a segment shows; `down` = unreachable)
   fixture.ts/server.ts option `sources`: a palette sensor + a media player with artwork
                 (HTTP /api/media_player_proxy/<id> with the token, setPicture, media_play/pause services)
   src/picture.ts — test artwork (colour bands as PNG/JPEG) served by the fake HA's media player proxy

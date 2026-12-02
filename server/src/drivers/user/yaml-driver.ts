@@ -4,6 +4,7 @@ import { parse as parseYaml } from 'yaml';
 import type { Light } from '../../model.js';
 import type { LightCaps } from '../../protocol.js';
 import { haCaps, haLightDriver } from '../ha-light.js';
+import { MAX_STOPS } from '../../settings.js';
 import type { Driver, DriverCommand, DriverContext } from '../types.js';
 import { checkTemplates, render } from './template.js';
 import { DriverConfigError, type UserCommand } from './types.js';
@@ -27,7 +28,7 @@ export interface YamlDriverSpec {
 }
 
 export const DEFAULT_MIN_INTERVAL = 400;
-export const DEFAULT_STRIP_STOPS = 5;
+export const DEFAULT_STRIP_STOPS = MAX_STOPS;
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const SERVICE_RE = /^[a-z0-9_]+\.[a-z0-9_]+$/;
 const TOP_KEYS = ['id', 'name', 'match', 'kind', 'caps', 'min_interval_ms', 'actions'];
@@ -137,7 +138,8 @@ export function validateYamlDriver(doc: unknown): YamlDriverSpec {
       }
       const ms = doc.caps.max_stops;
       if (ms !== undefined) {
-        if (typeof ms !== 'number' || !Number.isInteger(ms) || ms < 1 || ms > 5) errors.push('caps.max_stops: must be a whole number 1..5');
+        // 4–5 (allowed before 0.1.6) still load and count as MAX_STOPS (3).
+        if (typeof ms !== 'number' || !Number.isInteger(ms) || ms < 1 || ms > 5) errors.push('caps.max_stops: must be a whole number 1..3');
         else caps.max_stops = ms;
       }
       if (doc.caps.effects !== undefined) caps.effects = stringList(doc.caps.effects, 'caps.effects', errors);
@@ -215,7 +217,7 @@ export function yamlCaps(spec: YamlDriverSpec, light: Light): LightCaps {
     white: spec.caps.white ?? base.white,
     brightness: spec.caps.brightness ?? base.brightness,
   };
-  if (spec.kind === 'strip') caps.maxStops = spec.caps.max_stops ?? DEFAULT_STRIP_STOPS;
+  if (spec.kind === 'strip') caps.maxStops = Math.min(MAX_STOPS, spec.caps.max_stops ?? DEFAULT_STRIP_STOPS);
   if (spec.caps.effects?.length) caps.effects = [...spec.caps.effects];
   return caps;
 }

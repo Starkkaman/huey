@@ -15,6 +15,14 @@ describe('Store', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it('loads 4–5 stop gradients and stop counts saved before 0.1.6 as their first 3', async () => {
+    const five = [[0, 1], [60, 1], [120, 1], [240, 1], [300, 1]];
+    await writeFile(path.join(dir, 'huey.json'), JSON.stringify({ version: 1, settings: { stripStops: { 'light.a': 5, 'light.b': 2 } }, stops: { 'light.a': five, 'light.b': [[10, 0.5]] } }));
+    const data = await new Store(dir).load();
+    expect(data.stops).toEqual({ 'light.a': five.slice(0, 3), 'light.b': [[10, 0.5]] });
+    expect(data.settings.stripStops).toEqual({ 'light.a': 3, 'light.b': 2 });
+  });
+
   it('round-trips settings and stops atomically', async () => {
     const store = new Store(dir);
     expect((await store.load()).settings).toEqual(defaultSettings());
@@ -58,7 +66,7 @@ describe('settings patches', () => {
     const base = defaultSettings();
     expect(() => applySettingsPatch(base, { nope: 1 })).toThrow(SettingsError);
     expect(() => applySettingsPatch(base, { theme: 'dark' })).toThrow(SettingsError);
-    expect(() => applySettingsPatch(base, { stripStops: { 'light.a': 6 } })).toThrow(SettingsError);
+    expect(() => applySettingsPatch(base, { stripStops: { 'light.a': 4 } })).toThrow(SettingsError);
     expect(() => applySettingsPatch(base, { palettes: [{ name: 'x', colours: ['red'] }] })).toThrow(SettingsError);
     expect(applySettingsPatch(base, { palettes: [{ name: 'Warm', colours: ['#ff8800', '#AA2200'] }] }).palettes).toHaveLength(1);
     expect(base).toEqual(defaultSettings());

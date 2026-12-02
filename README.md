@@ -43,8 +43,8 @@ the wheel, strips, effects, colour sync and troubleshooting.
   drag pucks, spin the ring to turn the whole selection, drag inwards for softer colours.
 - **Harmonies:** Same, Free, Complement, Analogous and Triad, across bulbs and strip stops.
 - **Brightness arc** that shows the mix of the selected colours.
-- **LED strips with real gradients:** 1–5 stops on WLED (4–5 when the firmware takes custom palettes), plus native
-  WLED effects and palettes.
+- **LED strips with real gradients:** 1–3 stops on WLED, crossfading during effects, plus native WLED effects and
+  palettes.
 - **Effects that run in the add-on:** Drift, Breathe, Candle, Fireplace, Aurora, Ocean, Sunset, Sunrise, Party,
   Rainbow. They keep running with no browser open and are rate-limited so Zigbee and Wi-Fi bulbs never flood.
 - **Colour sync:** rooms follow a colour source, such as a media player's artwork or a sensor holding colours.

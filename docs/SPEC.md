@@ -50,8 +50,8 @@ Browser (ingress iframe) ⇄ /api/ws (Huey server) ⇄ HA websocket (Supervisor 
 A driver claims entities and declares capabilities. Built-in:
 - `ha-light`: any `light.*` — colour (hs/xy/rgb), colour temp, brightness via `light.turn_on`.
 - `wled`: lights whose entity belongs to the `wled` integration. Host from the config entry. Gradients: 1–3 stops via
-  `POST http://<host>/json/state` `{seg:[{col,pal}]}` (Color Gradient palette); 4–5 stops painted per LED
-  (`{seg:[{i:[…]}]}`, frozen segment; no flash writes; repainted after a WLED restart) — fall back to 3 on old firmware. Native effects from `/json/eff` + `/json/fxdata`,
+  `POST http://<host>/json/state` `{seg:[{col,pal}]}` (Color Gradient palette); effect steps fade with WLED's `tt`
+  (since 0.1.6; 4–5 stop gradients were removed: per-LED painting could not crossfade). Native effects from `/json/eff` + `/json/fxdata`,
   palettes from `/json/pal`; speed/intensity via `sx`/`ix`.
 - User drivers, two kinds:
   1. **YAML driver** (no code): `drivers/<name>.yaml` — `match:` (entity ids, integration, or name pattern) +
@@ -72,7 +72,7 @@ A driver claims entities and declares capabilities. Built-in:
   pucks; dragging the ring spins the whole selection (incl. strip stops); radial drag = saturation.
 - Harmonies: Same, Free, Complement, Analogous, Triad, applied across bulbs and strip stops.
 - Brightness arc with an OKLab gradient of the selected colours in selection order.
-- Strips: N stops (1–5, 1 = solid) as linked pucks; pill when not selected.
+- Strips: N stops (1–3, 1 = solid) as linked pucks; pill when not selected.
 - Effects pop-up: tab Lights (Drift with lap length + spread; Colour sync; built-in Breathe, Candle, Fireplace,
   Aurora, Ocean, Sunset, Sunrise, Party, Rainbow with speed/intensity), tab Strip (native WLED effects with search,
   speed, intensity, palettes) only while a strip is selected; bulb effects map to strip twins.
@@ -106,7 +106,7 @@ Shown on first open (and from Settings → Run setup again). Steps, each one scr
 
 ## Definition of done (v1)
 - Add-on installs from the repo URL on an HA OS box, opens in the sidebar, wizard runs, all lights appear by room.
-- Colour, white, brightness, harmonies, strips (gradients 1–3 stops; 4–5 when the strip supports custom palettes),
+- Colour, white, brightness, harmonies, strips (gradients 1–3 stops),
   effects and colour sync work on real lights without flooding (verified on a test install).
 - Phone, tablet, kiosk and desktop layouts match the prototype screenshots.
 - Docs: README (install button, screenshots from the demo house), DOCS.md (add-on tab), DRIVERS.md.

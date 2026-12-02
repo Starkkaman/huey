@@ -3,7 +3,7 @@
 import { css, clamp, isW, rgbOf } from './colour';
 import { $, $$, el, toast } from './dom';
 import { HM, OFF, applyAll, hsvg, nSlots, wireHs } from './harmony';
-import { L, S, avail, canDim, cur, isOn, isStrip, nStops, rememberStops, roomIds, roomOf, runOf, selLights, selStrips, setStripPv, stopsOf, touch } from './state';
+import { L, S, avail, canDim, cur, isOn, isStrip, maxStops, nStops, rememberStops, roomIds, roomOf, runOf, selLights, selStrips, setStripPv, stopsOf, touch } from './state';
 import { send, unqueue } from './ws';
 
 export interface RowHooks { selChanged(): void; renderAll(): void; pickMsg(): string; isTab(): boolean; fxName(e: string): string }
@@ -43,7 +43,7 @@ export function nOpen(on: boolean) {
 const stripN = () => { const s = selStrips()[0]; return s ? stopsOf(s.id).length : 3; };
 function setN(n: number) {
   for (const s of selStrips()) {
-    const st = nStops(s.id, clamp(n, 1, s.caps.maxStops ?? 5));
+    const st = nStops(s.id, clamp(n, 1, maxStops(s)));
     setStripPv(s.id, st); touch(s.id); unqueue([s.id]); rememberStops(s.id, st);
     send({ type: 'stops', lightId: s.id, stops: st.map(wireHs) }); // only `stops`: the gradient's length is the point
   }
@@ -107,7 +107,7 @@ export function renderRows() {
   const hasS = selStrips().length > 0, few = nSlots() < 2, n = stripN(), nKey = $('#nKey');
   nKey.hidden = !hasS; $('#nVal').textContent = String(n);
   nKey.setAttribute('aria-label', `Strip colours: ${n}. Change`); if (!hasS && nIsOpen()) nOpen(false);
-  const max = Math.max(1, ...selStrips().map((s) => s.caps.maxStops ?? 5));
+  const max = Math.max(1, ...selStrips().map(maxStops));
   $$('#nPop button').forEach((b) => { b.setAttribute('aria-pressed', String(+b.dataset.n! === n)); b.hidden = +b.dataset.n! > max; });
   $('#harmBtns').hidden = few;
   $$('#harmBtns button').forEach((b) => b.setAttribute('aria-pressed', String(!few && b.dataset.m === S.mode)));

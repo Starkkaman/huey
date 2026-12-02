@@ -65,38 +65,32 @@ app may `import type` them).
   `kelvin` in white mode (HA `color_mode: color_temp`); brightness-only lights are `mode: "white"` without kelvin.
 - `kind: "strip"` only when the light's driver declares `caps.maxStops`; on/off-only lights are `kind: "onoff"`,
   `mode: "onoff"`, `brightness: 1`.
-- WLED strips (`driver: "wled"`): `caps.maxStops` is 5 on firmware ≥ 0.14 (or with `info.cpalcount`) that also
-  takes per-LED writes, else 3; `caps.effects` / `caps.palettes` are the device's `/json/eff` / `/json/pal` names
+- WLED strips (`driver: "wled"`): `caps.maxStops` is 3 on every firmware (since 0.1.6; longer stop lists are cut
+  to their first 3); `caps.effects` / `caps.palettes` are the device's `/json/eff` / `/json/pal` names
   (reserved effect slots left out); `caps.white` only when the strip has a white channel or CCT. A segment light is
   a strip on its own segment; the main light is the strip only while the device has one segment (with several it
   is a brightness-only bulb). Until the device has answered, and while it is unreachable, the light has no
   `maxStops` (a bulb); unreachable gives one error `toast` "<name>: WLED is not reachable" per outage.
   Stops: 1 = solid colour `{"seg":[{"id":S,"col":[c],"pal":0,"fx":0,"frz":false}]}`; 2–3 = the "* Color Gradient"
-  palette (2 stops get their midpoint as the middle colour) on the still Palette effect, with `"frz":false`;
-  4–5 = every LED of the segment painted with WLED's per-LED API, and that painting is the final state (since
-  0.1.5: no palette upload, no `/json/palx` lookup, no palette select, no settle timer). Every 4–5 stop change,
-  drag frames and the last value alike, is `{"tt":0,"seg":[{"id":S,"i":[…]}]}` and nothing else: one hex colour
-  "RRGGBB" per LED (stop − start from the state, else `info.leds.count`), runs of 3+ equal LEDs as
-  `start, stop, "RRGGBB"`, at most 256 LEDs per post (longer segments: several posts, LED 0 first, each later one
-  naming its first LED). Colours: stops evenly over 0..255, LEDs evenly over 0..255, linear RGB. "i" freezes the
-  segment (WLED fills it black on the first freeze; the colours come in the same post). The per-light rate limit
-  (WLED 100 ms) still applies; all state writes to one host are queued in call order.
-  Leaving painted mode: a 1–3 stop, solid colour or native effect write always carries `"frz":false` in the same
-  segment object (a segment frozen by an earlier run or by someone else unfreezes too), plus `"tt":0` while the
-  segment is known frozen (no effect blend from the frozen frame). A frozen segment ignores `fx`/`pal`/`col`
-  until it is unfrozen. `set` colour/white/brightness and `power` go through HA and work on a frozen segment
-  (brightness and power are not per-LED colours).
-  WLED does not save painted LEDs: a restart or power loss forgets a 4–5 stop gradient (1–3 stops survive like
-  any WLED state). When the host comes back after an outage, every segment that is on, not frozen and has 4–5
-  stops stored is painted again once; so is a segment Huey painted that the read-back finds unfrozen while
-  `/json/info` `uptime` says the device restarted since (unfrozen without a restart is someone else's change and
-  is left alone). 4–5 stops on firmware without 5-stop support are cut to 3 with an info toast "This strip
-  supports up to 3 colours".
+  palette (2 stops get their midpoint as the middle colour) on the still Palette effect, with `"frz":false`.
+  Transitions (since 0.1.6): a command that asks for one (engine steps: `transition` = ratio × gap, see Engine
+  notes; a `set`/`setMany` with `transition`) carries WLED's one-call transition `"tt"` = round(seconds × 10)
+  (units of 100 ms, at most 65535), so the strip crossfades like HA's bulbs; a command without one (direct drags
+  and picks: the rate limiter's filled-in transition, marked `autoTransition`) sends no `tt` (WLED's own default).
+  The per-light rate limit (WLED 100 ms) applies; all state writes to one host are queued in call order.
+  Frozen segments: every 1–3 stop, solid colour or native effect write carries `"frz":false` in the same segment
+  object (a segment frozen by Huey 0.1.5's per-LED 4–5 stop painting or by someone else recovers by itself), plus
+  `"tt":0` instead of the command's `tt` while the segment reads back frozen (`/json/state` at load and every
+  read-back): no effect blend from the frozen frame. A frozen segment ignores `fx`/`pal`/`col` until it is
+  unfrozen. `set` colour/white/brightness and `power` go through HA (with HA's `transition`) and work on a frozen
+  segment. 4–5 stop gradients were removed in 0.1.6 (per-LED "i" frames could not use WLED transitions, so they
+  jumped during effects and could flicker): there is no per-LED path, no palette upload and no repaint after a
+  WLED restart. Stored 4–5 stop gradients (and `stripStops` 4–5) load as their first 3.
   Gradients use the "Palette" effect still: `sx` 0, `c1` 0, `o1`–`o3` off and `ix` (Size) from the effect's
   `/json/fxdata` defaults (112 when unknown), one spread over the strip (older firmware ignores `c1`/`o1`–`o3`).
   `stops` are read back from the strip (every 5 s while a browser is connected, and after Huey's own writes) and
   arrive as `lights` patches when they differ from the stored ones: a frozen segment reports the stops stored for
-  the light (none stored, i.e. painted by someone else: its first colour as one stop, nothing when that is black);
+  the light (none stored, i.e. frozen by someone else: its first colour as one stop, nothing when that is black);
   solid colour and the Color Gradient palette report their colours; other effects/palettes (also a custom palette
   an older Huey uploaded) leave the stored stops alone.
   Stop count rule: the read-back reports the strip's real number of distinct stops (a solid strip is 1 stop; Color
@@ -122,7 +116,7 @@ app may `import type` them).
   `rateLimits.lights`) merge per key and a `null` value removes a key. Unknown keys or bad values → `ok: false`,
   nothing changes. Settings shape: `theme`, `glow`, `icons`, `lightIcons`, `hiddenLights`, `roomOrder`,
   `hiddenRooms`, `rateLimits { drivers, lights }` (ms, clamped 50..10000) + `rateLimits.transitionRatio` (per driver
-  id, 0.1..1, default 0.85; see Engine notes), `wizardDone`, `stripStops` (1..5),
+  id, 0.1..1, default 0.85; see Engine notes), `wizardDone`, `stripStops` (1..3),
   `palettes` (`{ name, colours: "#rrggbb"[] }[]`), `sources` (map entity id → `{ name?, pinned?, hidden?, player? }`,
   merged per key, `null` removes; see Engine notes), `effectMaxHours` (0..48, default 6, 0 = never). `wizardDone {}` sets `settings.wizardDone`; both answer with a
   `settings` broadcast.
@@ -155,12 +149,16 @@ How the engine (task 6, `server/src/engine/`) runs the effect contract above.
 - Every light in a run steps on its own timer. Each step is sent with `transition` = 0.85 × the gap to the next step
   (per driver: `settings.rateLimits.transitionRatio[driver]`; candle and fireplace: 0.8 × the gap; at least 0.4 s,
   never longer than the gap; party: 0.2–0.8 s hops), aimed at where the effect should be at the end of the gap. A
-  transition as long as the gap runs into the next command, which makes some (Zigbee) bulbs stutter.
+  transition as long as the gap runs into the next command, which makes some (Zigbee) bulbs stutter. Bulbs get it as
+  HA's `transition`; WLED strips (1–3 stops) as `"tt"` = round(transition × 10) in the same `/json/state` post as
+  the colours (Server notes), so a drift step on a strip fades over the same time as on the bulbs.
   Gaps are never shorter than the light's rate-limit interval, and at least: drift / breathe / ocean / rainbow /
   sunset / sunrise 2 s, aurora 3 s, candle / fireplace 1.5 s (with jitter), party 1 s.
 - Global cap: engine commands to non-WLED lights pass a gate of at most 8 per second (any 1 s window). Each light
   has at most one waiting command (newer steps replace it) and lights are served round-robin. Direct commands from
-  browsers do not pass the gate; everything still goes through the per-light rate limiter.
+  browsers do not pass the gate; everything still goes through the per-light rate limiter. WLED strip steps skip the
+  gate too (they go straight to the strip's JSON API, not through HA): one post per step per strip, the fade itself
+  runs on the strip (`tt`), so they add no frames and do not count against the 8/s HA budget.
 - Unavailable lights are skipped (checked again every few seconds); on/off-only lights are left out; white-only lights
   get a colour temperature for the effect's hue; brightness-only lights only get the brightness part.
 - Time limit: effects other than `drift` and `sync` stop after `settings.effectMaxHours` (default 6).
@@ -178,7 +176,8 @@ How the engine (task 6, `server/src/engine/`) runs the effect contract above.
   the run and broadcast `effects` as it moves; the run stops by itself at the end.
 - Strips: a strip in a bulb effect runs the WLED twin natively (table above; `sx`/`ix` = speed/intensity × 255)
   when the strip lists that effect; otherwise, and for fireplace / sunset / sunrise / drift / sync, its stops are
-  driven (count = the stored stops, else `settings.stripStops`, else 3, up to `caps.maxStops`). `native` runs only
+  driven (count = the stored stops, else `settings.stripStops`, else 3, up to `caps.maxStops`; at most 3 since
+  0.1.6). `native` runs only
   touch WLED strips (`speed`/`intensity` 0..255 as `sx`/`ix`, `palette` by name); other lights in it are ignored.
   `effectParams` re-sends the native effect. A strip leaving a native run (and not joining another) gets its stored
   stops back (or its colour as one stop), queued before the direct command that took it out; when the light is busy

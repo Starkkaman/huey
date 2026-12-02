@@ -3,7 +3,7 @@
 import { mkdir, open, readFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import type { Hs, Settings } from './protocol.js';
-import { defaultSettings, loadSettings, parseHs } from './settings.js';
+import { defaultSettings, loadSettings, MAX_STOPS, parseHs } from './settings.js';
 
 export interface StoreData {
   version: 1;
@@ -27,7 +27,8 @@ function loadStops(raw: unknown): Record<string, Hs[]> {
   if (typeof raw !== 'object' || raw === null) return out;
   for (const [id, list] of Object.entries(raw)) {
     if (!Array.isArray(list)) continue;
-    const stops = list.map(parseHs).filter((x): x is Hs => Boolean(x));
+    // Gradients saved before 0.1.6 could have 4–5 stops: their first MAX_STOPS (3) are kept.
+    const stops = list.map(parseHs).filter((x): x is Hs => Boolean(x)).slice(0, MAX_STOPS);
     if (stops.length) out[id] = stops;
   }
   return out;
