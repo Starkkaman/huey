@@ -188,9 +188,9 @@ describe('Huey server against the fake HA', () => {
   });
 
   it('stores strip stops and says gradients are not supported yet', async () => {
-    const r = await c.req({ type: 'stops', lightId: 'light.tv_strip', stops: [[0, 1], [120, 1], [240, 1]] });
+    const r = await c.req({ type: 'stops', lightId: 'light.studio_desk', stops: [[0, 1], [120, 1], [240, 1]] });
     expect(r).toMatchObject({ ok: false, error: 'stored; gradients are not supported yet for this light' });
-    expect(app.store.data.stops['light.tv_strip']).toEqual([[0, 1], [120, 1], [240, 1]]);
+    expect(app.store.data.stops['light.studio_desk']).toEqual([[0, 1], [120, 1], [240, 1]]);
     expect(fake.calls).toEqual([]);
   });
 

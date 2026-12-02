@@ -96,13 +96,13 @@ describe('group driver', () => {
 describe('DriverRegistry', () => {
   it('orders by priority, replaces by id and skips throwing matchers', () => {
     const reg = builtinRegistry();
-    expect(reg.list().map((d) => d.id)).toEqual(['group', 'ha-light']);
+    expect(reg.list().map((d) => d.id)).toEqual(['wled', 'group', 'ha-light']);
     const bad: Driver = { id: 'bad', minIntervalMs: 1, match: () => { throw new Error('x'); }, caps: () => ({ colour: false, white: false, brightness: false }), apply: async () => {} };
     reg.register(bad, PRIORITY.user);
     const { ctx } = context(reg);
     expect(reg.resolve(byId.get('light.studio_desk')!, ctx)?.id).toBe('ha-light');
     reg.register({ ...bad, match: () => true }, PRIORITY.user);
-    expect(reg.list().map((d) => d.id)).toEqual(['bad', 'group', 'ha-light']);
+    expect(reg.list().map((d) => d.id)).toEqual(['bad', 'wled', 'group', 'ha-light']);
     reg.unregister('bad');
     expect(reg.get('bad')).toBeUndefined();
   });

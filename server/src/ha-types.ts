@@ -34,6 +34,7 @@ export interface HaEntity {
   config_entry_id: string | null;
   disabled_by: string | null;
   hidden_by: string | null;
+  unique_id?: string;
 }
 
 export interface HaConfigEntry {
