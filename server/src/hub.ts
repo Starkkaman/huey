@@ -329,11 +329,16 @@ export class Hub {
     return out;
   }
 
+  /** The store takes the new settings in memory at once (a new client's hello already sees them), so tell the
+   *  clients right away too, in patch order, and only then wait for the disk write. Broadcasting after the write
+   *  let a slow fsync deliver an older echo after a client's newer local change, which reverted it (a room reorder
+   *  followed by a drag sent an order built on the stale rows). */
   private async saveSettings(next: Settings) {
-    await this.d.store.update({ settings: next });
+    const write = this.d.store.update({ settings: next });
     this.broadcast({ type: 'settings', settings: next, drivers: this.driverStatus() });
     this.d.live.refresh();
     this.d.onSettings?.();
+    await write;
   }
 
   private async saveStops(patch: Record<string, Hs[]>) {
