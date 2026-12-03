@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- Fix: a settings change (such as a new room order) could be undone by an older update arriving late on a slow disk. Settings now reach every open screen before the save to disk.
+- CI: GitHub Actions moved to Node 24 versions.
+
 ## 0.2.0
 
 - New: live LED feed for dashboard cards. A card can open `/api/live?entity_id=<light>` through ingress and gets a
