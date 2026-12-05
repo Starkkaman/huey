@@ -63,6 +63,7 @@ export interface App {
 }
 
 const REGISTRY_EVENTS = ['area_registry_updated', 'device_registry_updated', 'entity_registry_updated'];
+const FAIL_TOAST_MS = 250; // failures this close together make one toast
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -139,6 +140,20 @@ export async function startApp(opts: AppOptions): Promise<App> {
     const driver = live.driverFor(lightId);
     return rl.lights[lightId] ?? (driver ? rl.drivers[driver.id] : undefined) ?? driver?.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS;
   };
+  // Failed commands: one toast per burst (an action on many lights), naming the lights and what to do.
+  const failed = new Map<string, string>();
+  let failTimer: ReturnType<typeof setTimeout> | undefined;
+  const failToast = () => {
+    failTimer = undefined;
+    const names = [...failed.keys()].map((id) => live.light(id)?.name ?? id), why = [...new Set(failed.values())];
+    failed.clear();
+    if (!names.length) return;
+    hub.toast(
+      names.length === 1
+        ? `${names[0]} didn't respond (${why[0]}). Check it's powered and online in Home Assistant.`
+        : `${names.length} lights didn't respond: ${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}. Check they're powered and online in Home Assistant.`,
+    );
+  };
   const limiter = new RateLimiter({
     clock,
     intervalFor,
@@ -148,9 +163,10 @@ export async function startApp(opts: AppOptions): Promise<App> {
       await driver.apply(cmd, ctx);
     },
     onError: (cmd, err) => {
-      const name = live.light(cmd.lightId)?.name ?? cmd.lightId;
       log.warn(`command for ${cmd.lightId} failed: ${err.message}`);
-      hub.toast(`${name}: ${err.message}`);
+      if (!ha.connected) return; // HA down: the browsers' banner says so, no toast per light
+      failed.set(cmd.lightId, err.message);
+      failTimer ??= setTimeout(failToast, FAIL_TOAST_MS);
     },
   });
   let states = new Map<string, HaState>();
@@ -175,6 +191,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
     ...(userDrivers ? { drivers: userDrivers } : {}),
     sources,
     onSettings: () => sources.refreshList(),
+    haConnected: () => ha.connected,
   });
   // User drivers match before the built-ins; load them before the first model build.
   if (userDrivers) await userDrivers.load();
@@ -233,9 +250,13 @@ export async function startApp(opts: AppOptions): Promise<App> {
 
   ha.on('connected', () => {
     log.info(`connected to Home Assistant ${ha.haVersion}`);
+    hub.haLink(true);
     void loadRegistry().catch((err: Error) => log.error(`registry load failed: ${err.message}`));
   });
-  ha.on('disconnected', () => log.warn('disconnected from Home Assistant'));
+  ha.on('disconnected', () => {
+    log.warn('disconnected from Home Assistant');
+    hub.haLink(false);
+  });
   ha.on('auth_invalid', (err: Error) => log.error(`Home Assistant rejected the token: ${err.message}`));
   ha.on('error', (err: Error) => log.debug(`HA socket error: ${err.message}`));
 
@@ -320,6 +341,7 @@ export async function startApp(opts: AppOptions): Promise<App> {
       if (registryTimer) clearTimeout(registryTimer);
       engine.close();
       limiter.close();
+      clearTimeout(failTimer);
       wled?.close();
       hub.close();
       ha.close();

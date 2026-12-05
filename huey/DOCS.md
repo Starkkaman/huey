@@ -106,5 +106,5 @@ your network. Nothing leaves your home.
 - **A WLED strip still shows a 4–5 colour gradient from Huey 0.1.5 (frozen in the WLED app):** pick colours or an
   effect for it in Huey; the first change unfreezes the segment.
 - **A driver doesn't load:** Settings → Drivers shows the error; fix the file and press **Reload drivers**.
-- **The page shows "Reconnecting…":** the add-on restarted or lost Home Assistant; it reconnects by itself. If it
+- **The page shows "Can’t reach Home Assistant — retrying":** the add-on restarted or lost Home Assistant; it reconnects by itself. If it
   persists, check the add-on log.

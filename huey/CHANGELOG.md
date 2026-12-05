@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.2
+
+- Fix: picking a room with a light group no longer sends every change twice (to the group and to its lights). Each light gets one command: the group when they all match, the single lights when their colours differ.
+- Fix: when Home Assistant (or the add-on) can't be reached, one banner says "Can't reach Home Assistant — retrying" and goes away by itself. The I/O switch no longer pretends to switch lights it can't reach.
+- Fix: when lights don't respond you get one message naming them and what to check, not one per light.
+- Fix: tapping a dot on the wheel with nothing picked now picks the room of the dot nearest your finger.
+- Fix: a white-only light's dot stays in the white centre while you drag it, instead of jumping back.
+- New: the wheel works with a keyboard: Tab to a dot, arrow keys change its colour (Shift for bigger steps), Enter or Space on a house dot picks its room.
+- Phones: the harmony buttons scroll with a fade on narrow screens and stay big enough to tap; the Effects title no longer cuts off; the setup tour keeps clear of the wheel; dots keep off the "Pick a room" hint.
+- With "reduce motion" on, dots jump to place instead of springing. The app also stops redrawing while nothing moves, which saves battery.
+- Wording: "Pick" everywhere, and "lights" instead of "bulbs".
+
 ## 0.2.1
 
 - Fix: a settings change (such as a new room order) could be undone by an older update arriving late on a slow disk. Settings now reach every open screen before the save to disk.

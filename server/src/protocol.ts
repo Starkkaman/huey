@@ -135,6 +135,7 @@ export interface Snapshot {
 
 export type ServerMessage =
   | { type: 'hello'; version: string; settings: Settings; wizardDone: boolean; drivers: DriverStatus[] }
+  | { type: 'ha'; connected: boolean }
   | ({ type: 'snapshot' } & Snapshot)
   | { type: 'lights'; lights: LightPatch[] }
   | { type: 'effects'; effects: EffectState[] }

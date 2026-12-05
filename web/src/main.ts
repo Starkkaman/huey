@@ -3,7 +3,7 @@ import { $, toast } from './dom';
 import { I } from './icons';
 import { fxName, initEffects, renderFx } from './effects';
 import { regroup } from './harmony';
-import { initPucks, renderHouseDots, resetLabels, syncPucks } from './pucks';
+import { initPucks, kick, renderHouseDots, resetLabels, syncPucks } from './pucks';
 import { buildRooms, initRooms, renderBulbs, renderDots, renderRooms, toggleRoom } from './rooms';
 import { clearSel, initRows, nOpen, renderRows, selName } from './rows';
 import { applySettings, initSettings, renderSettings } from './settings';
@@ -12,7 +12,7 @@ import { applyPatches, applySnapshot, avail, dropGone, changed, followLights, is
 import { applyTheme, initTheme } from './theme';
 import type { ServerMessage } from './types';
 import { makeWheel } from './wheel';
-import { connect } from './ws';
+import { connect, haLink } from './ws';
 
 const app = $('#app');
 const isTab = () => app.classList.contains('tab');
@@ -31,6 +31,7 @@ function renderAll() {
   W.hint.innerHTML = `${isTab() ? I.right : I.down}<b>${isTab() ? 'Pick a room on the right' : 'Pick a room below'}</b>`;
   W.hint.style.setProperty('--hy', Math.round(W.Ri * 0.66) + 'px');
   $('#fxKick').textContent = selName() ? 'For ' + selName() : 'Nothing picked';
+  kick();
 }
 onChange(() => { followLights(); renderAll(); if ($('#fxSheet').classList.contains('open')) renderFx(); });
 
@@ -39,6 +40,7 @@ function onMessage(m: ServerMessage) {
     case 'hello': applySettings(m.settings); S.wizardDone = m.wizardDone; if (S.ready) settingsChanged(); break;
     case 'snapshot': applySnapshot(m); applyTheme(); regroup(); layout(); break; // replaces the whole state, any time
     case 'lights': applyPatches(m.lights); changed(); break;
+    case 'ha': haLink(m.connected); break;
     case 'effects': S.effects = m.effects; renderFx(); changed(); break;
     case 'settings': applySettings(m.settings); if (S.ready) settingsChanged(); break;
     case 'toast': toast(m.text, m.kind); break;
@@ -60,8 +62,8 @@ function layout() {
   relayoutSheets(); resetLabels(); renderAll(); renderFx();
 }
 
-initTheme(() => { W.draw(); W.invalidate(); renderSettings(); });
-initSettings(() => { W.draw(); W.invalidate(); });
+initTheme(() => { W.draw(); W.invalidate(); renderSettings(); kick(); });
+initSettings(() => { W.draw(); W.invalidate(); kick(); });
 initSheets({ isTab, renderFx });
 initRooms({ selChanged, openSheet, fxName });
 initRows({ selChanged, renderAll, pickMsg, isTab, fxName });

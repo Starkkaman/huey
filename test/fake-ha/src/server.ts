@@ -42,6 +42,8 @@ export interface FakeHa {
   setPicture(entityId: string, bands: Band[], format?: PictureFormat): void;
   /** Artwork requests served (by the proxy path, without query). */
   pictureRequests: string[];
+  /** Test hook: drop every websocket client (as if HA restarted); clients may reconnect. */
+  dropClients(): void;
   close(): Promise<void>;
 }
 
@@ -353,6 +355,9 @@ export async function startFakeHa(opts: FakeHaOptions): Promise<FakeHa> {
       pictures.set(entityId, { type: format === 'png' ? 'image/png' : 'image/jpeg', body: makePicture(bands, format) });
       const cur = states.get(entityId);
       setState(entityId, cur?.state ?? 'playing', { ...(cur?.attributes ?? {}), entity_picture: `/api/media_player_proxy/${entityId}?cache=${++pictureCounter}` });
+    },
+    dropClients: () => {
+      for (const c of clients) c.ws.terminate();
     },
     close: async () => {
       for (const c of clients) c.ws.terminate();

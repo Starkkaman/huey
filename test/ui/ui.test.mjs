@@ -476,3 +476,183 @@ describe('Huey UI', () => {
     await p.context().close();
   });
 });
+
+/* ---------- 0.2.2: the audit's fixes ---------- */
+const snapLights = (p) => p.evaluate(() => window.__recv.find((m) => m.type === 'snapshot').lights);
+const centre = (p, s) => p.$eval(s, (e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+const wheelGeo = (p) => p.$eval('#wheel', (e) => { const r = e.getBoundingClientRect(), S = r.width, R = S / 2 - 34; return { c: [r.x + S / 2, r.y + S / 2], S, R, Ri: R * 0.56 }; });
+
+describe('Huey UI: audit fixes (0.2.2)', () => {
+  test('A1. a room with a light group: each action reaches the group or its members, never both', async () => {
+    const p = await open(390, 844);
+    const group = (await snapLights(p)).find((l) => l.members?.length);
+    assert.ok(group, 'the Demo House has a light group');
+    await pickRoom(p, group.roomId);
+    await p.click('#harmBtns .hb[data-m="same"]');
+    await p.waitForTimeout(300);
+    const items = (await sent(p, 'setMany')).flatMap((m) => m.items.map((i) => i.lightId));
+    assert.ok(items.length > 0, 'Same sent colours');
+    const both = (ids) => ids.includes(group.id) && group.members.some((m) => ids.includes(m));
+    assert.equal(both(items), false, `setMany: the group or its members, not both (${items})`);
+    await p.click('#pad'); await p.waitForTimeout(300);
+    const pw = (await sent(p, 'power')).at(-1);
+    assert.ok(pw, 'power sent');
+    assert.equal(both(pw.lightIds), false, `power: the group or its members, not both (${pw.lightIds})`);
+    await p.click('#pad'); await p.waitForTimeout(300);
+    await p.context().close();
+  });
+
+  test('A2. offline: the I/O paddle keeps the real state; one banner, gone on reconnect', async () => {
+    const p = await open(390, 844);
+    await pickRoom(p, 'kitchen');
+    const before = await p.$eval('#pad', (e) => e.getAttribute('aria-pressed'));
+    await p.context().setOffline(true);
+    await p.evaluate(() => window.__ws.close());
+    await waitFor(() => p.$eval('#conn', (e) => !e.hidden), 3000, 'the banner');
+    const n0 = (await sent(p, 'power')).length;
+    await p.click('#pad'); await p.waitForTimeout(400);
+    assert.equal(await p.$eval('#pad', (e) => e.getAttribute('aria-pressed')), before, 'the paddle did not flip');
+    assert.equal((await sent(p, 'power')).length, n0, 'nothing sent');
+    assert.equal(await p.$eval('#conn', (e) => e.textContent), 'Can’t reach Home Assistant — retrying');
+    assert.equal(await p.$$eval('#conn, .conn', (es) => es.filter((e) => !e.hidden).length), 1, 'one banner');
+    await p.context().setOffline(false);
+    await waitFor(() => p.$eval('#conn', (e) => e.hidden), 15000, 'the banner to clear on reconnect');
+    await p.context().close();
+  });
+
+  test('A3. house dots: a tap goes to the nearest dot, hit areas do not overlap', async () => {
+    // two lights in different rooms at almost the same colour: their house dots sit side by side
+    assert.equal((await huey({ type: 'setMany', items: [{ lightId: 'light.kitchen_pendant_left', hs: [200, 0.9] }, { lightId: 'light.living_room_ceiling', hs: [202, 0.9] }] })).result.ok, true);
+    await sleep(600);
+    const p = await open(390, 844);
+    const dots = await p.$$eval('.hdot', (es) => es.map((e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, room: e.dataset.room, l: e.dataset.l }; }));
+    let best = null;
+    for (let i = 0; i < dots.length; i++) for (let j = i + 1; j < dots.length; j++) {
+      const a = dots[i], b = dots[j], d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (a.room !== b.room && d < 40 && (!best || d < best.d)) best = { a, b, d };
+    }
+    assert.ok(best, 'two dots of different rooms close together');
+    // closer to the earlier dot (a), inside the later dot's (b) old 44px square
+    const x = best.a.x + (best.b.x - best.a.x) * 0.35, y = best.a.y + (best.b.y - best.a.y) * 0.35;
+    await p.mouse.click(x, y); await p.waitForTimeout(300);
+    assert.equal(await p.$eval(`#roomGrid .bd[data-l="${best.a.l}"]`, (e) => e.getAttribute('aria-pressed')), 'true', `the nearest dot's room (${best.a.room}) is picked`);
+    assert.notEqual(await p.$eval(`#roomGrid .bd[data-l="${best.b.l}"]`, (e) => e.getAttribute('aria-pressed')), 'true', `not the other room (${best.b.room})`);
+    await p.context().close();
+  });
+
+  test('A4. a white-only light: its dot stays in the white centre while dragging, no snap back', async () => {
+    const p = await open(390, 844);
+    const wl = (await snapLights(p)).find((l) => l.available && l.caps.white && !l.caps.colour && l.kind !== 'onoff');
+    assert.ok(wl, 'a white-only light');
+    await p.click(`#roomGrid .bd[data-l="${wl.id}"]`); await p.waitForTimeout(300);
+    const g = await wheelGeo(p), sel = `#wheel .puck[data-key="${wl.id}"]`, [x0, y0] = await centre(p, sel);
+    const tgt = [g.c[0] + g.R * 0.85 * Math.cos(-2.4), g.c[1] + g.R * 0.85 * Math.sin(-2.4)];
+    await p.mouse.move(x0, y0); await p.mouse.down();
+    for (let i = 1; i <= 20; i++) { await p.mouse.move(x0 + (tgt[0] - x0) * i / 20, y0 + (tgt[1] - y0) * i / 20); await p.waitForTimeout(16); }
+    await p.waitForTimeout(100);
+    const [mx, my] = await centre(p, sel);
+    assert.ok(Math.hypot(mx - g.c[0], my - g.c[1]) <= g.Ri, `mid-drag the dot is inside the white centre (${Math.round(Math.hypot(mx - g.c[0], my - g.c[1]))} > ${Math.round(g.Ri)})`);
+    await p.mouse.up(); await p.waitForTimeout(200);
+    const [ux, uy] = await centre(p, sel);
+    await p.waitForTimeout(2200);
+    const [ex, ey] = await centre(p, sel);
+    assert.ok(Math.hypot(ex - ux, ey - uy) < 4, `no snap back after release (${Math.round(Math.hypot(ex - ux, ey - uy))}px)`);
+    await p.context().close();
+  });
+
+  test('A5. keyboard: dots are sliders; arrows nudge (Shift = more); house dots pick with Enter; visible focus', async () => {
+    const p = await open(390, 844);
+    await p.focus('.hdot'); await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+    assert.ok(await p.evaluate(() => document.querySelectorAll('#roomGrid .bd[aria-pressed=true]').length > 0), 'Enter on a house dot picks its room');
+    await p.click('#clrB'); await pickRoom(p, 'kitchen'); await p.waitForTimeout(300);
+    const pk = '#wheel .puck:not(.hide)';
+    const a = await p.$eval(pk, (e) => ({ tab: e.tabIndex, role: e.getAttribute('role'), vt: e.getAttribute('aria-valuetext'), key: e.dataset.key }));
+    assert.equal(a.tab, 0, 'focusable'); assert.equal(a.role, 'slider');
+    assert.match(a.vt ?? '', /hue \d+°, saturation \d+%|white \d+ ?K/i);
+    await p.focus(pk);
+    const now = () => p.$eval(pk, (e) => +e.getAttribute('aria-valuenow'));
+    const n0 = (await sent(p, 'setMany')).length, v0 = await now();
+    await p.keyboard.press('ArrowRight'); await p.waitForTimeout(200);
+    assert.ok((await sent(p, 'setMany')).length > n0, 'an arrow sends a colour');
+    const v1 = await now();
+    await p.keyboard.press('Shift+ArrowRight'); await p.waitForTimeout(200);
+    const v2 = await now(), d = (a, b) => (v0 > 360 ? Math.abs(a - b) : hueD(a, b)); // kelvin or hue
+    assert.ok(d(v0, v1) > 0 && d(v1, v2) > d(v0, v1), `Shift takes a bigger step (${v0} → ${v1} → ${v2})`);
+    assert.notEqual(await p.$eval(pk, (e) => getComputedStyle(e).outlineStyle), 'none', 'focus ring');
+    await p.context().close();
+  });
+
+  test('A7. idle: no animation frames while nothing moves', async () => {
+    const p = await open(390, 844);
+    await p.waitForTimeout(2500);
+    const n = await p.evaluate(() => new Promise((res) => {
+      let k = 0; const raf = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (f) => { k++; return raf(f); };
+      setTimeout(() => res(k), 2000);
+    }));
+    assert.ok(n < 10, `idle frames in 2 s: ${n}`);
+    await p.context().close();
+  });
+
+  test('A8/A11. 360 px: the tiles row scrolls with an edge fade; strip-picked tiles ≥ 44 px; the Effects heading is not cut', async () => {
+    const p = await open(360, 720);
+    await pickRoom(p, 'kitchen'); await p.waitForTimeout(200);
+    const o = await p.$eval('#optRow', (e) => ({ over: e.scrollWidth > e.clientWidth + 1, mask: getComputedStyle(e).maskImage || getComputedStyle(e).webkitMaskImage }));
+    if (o.over) assert.notEqual(o.mask, 'none', 'an overflowing tiles row fades at its edge');
+    await pickStrip(p); await p.waitForTimeout(200);
+    const w = await p.$$eval('#harmBtns .hb', (es) => es.map((e) => Math.round(e.getBoundingClientRect().width)));
+    assert.ok(w.every((x) => x >= 44), `tiles ≥ 44 px (${w})`);
+    const o2 = await p.$eval('#optRow', (e) => ({ over: e.scrollWidth > e.clientWidth + 1, mask: getComputedStyle(e).maskImage || getComputedStyle(e).webkitMaskImage }));
+    if (o2.over) assert.notEqual(o2.mask, 'none', 'strip picked: the row fades at its edge');
+    await p.click('#roomGrid .rcard[data-room="living_room"] .rn'); await p.waitForTimeout(200);
+    await p.click('#fxK'); await p.waitForTimeout(500);
+    const cut = await p.$$eval('#fxSheet .sh-hd .kick, #fxSheet .sh-hd h2', (es) => es.filter((e) => e.scrollWidth > e.clientWidth + 1 || (e.classList.contains('kick') && e.scrollHeight > e.clientHeight + 1)).map((e) => e.textContent));
+    assert.deepEqual(cut, [], `Effects heading not clipped ${JSON.stringify(await p.$$eval('#fxSheet .sh-hd .kick, #fxSheet .sh-hd h2', (es) => es.map((e) => [e.textContent, e.scrollWidth, e.clientWidth, e.scrollHeight, e.clientHeight])))}`);
+    await p.context().close();
+  });
+
+  test('A10. tour at 360x720: the tip never covers the wheel ring', async () => {
+    const p = await open(360, 720);
+    await p.click('#dotsB'); await p.click('#setupB');
+    await waitFor(() => p.$eval('#wz', (e) => !e.hidden), 5000, 'the wizard');
+    for (let i = 0; i < 5 && !/Step 4 of 5/.test(await p.$eval('#wz', (e) => e.textContent)); i++) { await p.click('#wzNext'); await p.waitForTimeout(300); }
+    const covered = () => p.evaluate(() => {
+      const w = document.querySelector('#wheel').getBoundingClientRect(), c = document.querySelector('#wz .wz-card').getBoundingClientRect();
+      const R = w.width / 2 - 34, cx = w.x + w.width / 2, cy = w.y + w.height / 2; let n = 0;
+      for (let a = 0; a < 360; a += 5) { const x = cx + R * Math.cos(a * Math.PI / 180), y = cy + R * Math.sin(a * Math.PI / 180); if (x > c.left && x < c.right && y > c.top && y < c.bottom) n++; }
+      return n;
+    });
+    try {
+      for (let t = 0; t < 6; t++) {
+        await p.waitForTimeout(500);
+        assert.equal(await covered(), 0, `tip ${t + 1}: the panel covers part of the ring`);
+        if (!(await p.$('#wzTipN'))) break;
+        await p.click('#wzTipN');
+      }
+    } finally {
+      assert.equal((await huey({ type: 'wizardDone' })).result.ok, true);
+      await p.context().close();
+    }
+  });
+
+  test('A14/A15/A9. house dots clear the hint; reduced motion jumps; one verb, lights not bulbs', async () => {
+    const p = await open(390, 844);
+    const hit = await p.evaluate(() => {
+      const h = document.querySelector('.whint').getBoundingClientRect();
+      return [...document.querySelectorAll('.hdot')].filter((e) => { const r = e.getBoundingClientRect(); return r.left < h.right && r.right > h.left && r.top < h.bottom && r.bottom > h.top; }).map((e) => e.dataset.l);
+    });
+    assert.deepEqual(hit, [], 'no house dot on the hint');
+    const words = await p.evaluate(() => [document.body.innerText, ...[...document.querySelectorAll('[aria-label],[title]')].map((e) => (e.getAttribute('aria-label') ?? '') + ' ' + (e.title ?? ''))].join(' '));
+    // "Bulb" stays as a kind of light (Settings: Bulb / Strip / Group) and a fixture drawing; lights are never called bulbs
+    assert.doesNotMatch(words.replace(/Icon for [^:]+: Bulb\b|· Bulb\b/g, ''), /\bbulbs?\b/i, `lights, not bulbs: ${words.match(/.{0,40}\bbulbs?\b.{0,20}/i)}`);
+    assert.doesNotMatch(words, /\b(Tap|Tick|Choose|Select) (a|your) (room|light)/i, 'one verb: Pick');
+    await p.emulateMedia({ reducedMotion: 'reduce' });
+    await pickRoom(p, 'kitchen'); await p.waitForTimeout(300);
+    await p.click('#harmBtns .hb[data-m="triad"]');
+    await p.waitForTimeout(60);
+    const pos = () => p.$$eval('#wheel .puck', (es) => es.map((e) => e.style.transform));
+    const a = await pos(); await p.waitForTimeout(800); const b = await pos();
+    assert.deepEqual(a, b, 'reduced motion: pucks jump to place');
+    await p.context().close();
+  });
+});

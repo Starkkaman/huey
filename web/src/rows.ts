@@ -1,10 +1,10 @@
 /* The two fixed rows at the top: the selection row (summary, Clear, I/O paddle) and the options row (harmony tiles,
    the strips' compact "Colours N" key with its popover). Always there, always the same height: nothing below moves. */
 import { css, clamp, isW, rgbOf } from './colour';
-import { $, $$, el, toast } from './dom';
+import { $, $$, el, shake, toast } from './dom';
 import { HM, OFF, applyAll, hsvg, nSlots, wireHs } from './harmony';
-import { L, S, avail, canDim, cur, isOn, isStrip, maxStops, nStops, rememberStops, roomIds, roomOf, runOf, selLights, selStrips, setStripPv, stopsOf, touch } from './state';
-import { send, unqueue } from './ws';
+import { L, S, oneIds, avail, canDim, cur, isOn, isStrip, maxStops, nStops, rememberStops, roomIds, roomOf, runOf, selLights, selStrips, setStripPv, stopsOf, touch } from './state';
+import { nudgeBanner, online, send, unqueue } from './ws';
 
 export interface RowHooks { selChanged(): void; renderAll(): void; pickMsg(): string; isTab(): boolean; fxName(e: string): string }
 let H: RowHooks;
@@ -62,9 +62,10 @@ export function initRows(h: RowHooks) {
   // power paddle
   $('#pad').onclick = () => {
     const ls = selLights().filter(avail); if (!ls.length) { toast(H.pickMsg()); return; }
-    const on = !ls.some(isOn), ids = ls.map((l) => l.id);
+    const on = !ls.some(isOn), ids = ls.map((l) => l.id), p0 = $('#pad');
+    if (!online()) { shake(p0); nudgeBanner(); return; } // nothing can be sent: keep the real state, the banner says why
     if (!on) unqueue(ids);
-    send({ type: 'power', lightIds: ids, on });
+    send({ type: 'power', lightIds: oneIds(ids), on });
     ls.forEach((l) => { l.on = on; });
     const p = $('#pad'); p.classList.remove('rock'); void p.offsetWidth; p.classList.add('rock'); H.renderAll();
   };
@@ -96,7 +97,7 @@ export function renderRows() {
   const onN = ls.filter(isOn).length, hm = nSlots() > 1 ? HM.find((x) => x[0] === S.mode)![1] : '';
   const mv = [...new Set(ls.map((l) => runOf(l.id)).filter((e) => !!e).map((e) => H.fxName(e!.effect)))];
   const g0 = S.groups[0], wh = nSlots() > 1 && OFF[S.mode] && g0 && isW(S.gc[g0.key]!) ? 'whites: no harmony' : '';
-  $('#selSmall').textContent = !ls.length ? (H.isTab() ? 'Tick a room below' : 'Tap a room card below') : [`${onN} on`, !S.groups.length && 'on/off only', hm, wh, ...mv].filter(Boolean).join(' · ');
+  $('#selSmall').textContent = !ls.length ? (H.isTab() ? 'Pick a room on the right' : 'Pick a room below') : [`${onN} on`, !S.groups.length && 'on/off only', hm, wh, ...mv].filter(Boolean).join(' · ');
   $('#selRow').classList.toggle('none', !ls.length);
   const pad = $('#pad'), lit = ls.filter(isOn);
   pad.setAttribute('aria-pressed', String(lit.length > 0));

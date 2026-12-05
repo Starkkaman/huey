@@ -19,7 +19,7 @@ const EFX: { k: string; name: string; pv: string; dur?: boolean; d: (c: Cfg) => 
   { k: 'ocean', name: 'Ocean', pv: 'ocean', d: () => 'Blue and teal waves' },
   { k: 'sunset', name: 'Sunset fade', pv: 'sunset', dur: true, d: (c) => `Warms down and dims over ${c.duration} min` },
   { k: 'sunrise', name: 'Sunrise', pv: 'sunrise', dur: true, d: (c) => `Wake-up ramp over ${c.duration} min` },
-  { k: 'party', name: 'Party', pv: 'party', d: () => 'Colour hops. Bulbs update about once a second' },
+  { k: 'party', name: 'Party', pv: 'party', d: () => 'Colour hops. Lights update about once a second' },
   { k: 'rainbow', name: 'Rainbow loop', pv: 'rainbow', d: () => 'The whole wheel, round and round' },
 ];
 // UI values: speed slider 0..100 (50 = 1×), intensity %, duration min; sent as PROTOCOL "Effect params"
@@ -237,7 +237,7 @@ export function renderFx() {
   const nr = nativeRun();
   $$('#wGrid .wt').forEach((b) => b.setAttribute('aria-pressed', String(nr?.params.fx === b.dataset.w)));
   if (st.length) { $('#wGrid').style.setProperty('--s1', gradCss([st[0]!])); $('#wGrid').style.setProperty('--s2', gradCss([st[Math.min(1, st.length - 1)]!])); }
-  $('#wSt').textContent = nr ? `Running on the strip · ${String(nr.params.fx ?? '')}` : 'Tap an effect to run it on the strip';
+  $('#wSt').textContent = nr ? `Running on the strip · ${String(nr.params.fx ?? '')}` : 'Pick an effect to run it on the strip';
   $('#wStop').hidden = !nr;
   inp('#wSpR').value = String(wl.speed); $('#wSpV').textContent = String(wl.speed); inp('#wInR').value = String(wl.intensity); $('#wInV').textContent = String(wl.intensity);
   $$('#wPal .pal').forEach((b) => { b.setAttribute('aria-pressed', String(wl.palette === b.dataset.p)); if (b.dataset.p === '* Color Gradient' && st.length) (b.firstChild as HTMLElement).style.background = gradCss(st); });

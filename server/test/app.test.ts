@@ -212,16 +212,53 @@ describe('Huey server against the fake HA', () => {
     await until(() => fake.calls.filter((x) => x.target.entity_id === 'light.kitchen_pendant_left').at(-1)?.service_data.brightness_pct === 30);
   });
 
-  it('turns a failed call into a toast and keeps going', async () => {
-    fake.failService = (call) => (call.target.entity_id === 'light.porch_lantern' ? 'device offline' : null);
-    await c.req({ type: 'set', lightIds: ['light.porch_lantern', 'light.living_room_standing_lamp'], brightness: 0.6 });
-    const toast = await until(() => c.of('toast')[0]);
-    expect(toast).toEqual({ type: 'toast', kind: 'error', text: 'Porch Lantern: device offline' });
-    await until(() => lightCalls('light.living_room_standing_lamp').length === 1);
+  it('turns failed calls into one toast that says what to do, and keeps going', async () => {
+    fake.failService = (call) => (['light.porch_lantern', 'light.living_room_standing_lamp'].includes(call.target.entity_id as string) ? 'device offline' : null);
+    await c.req({ type: 'set', lightIds: ['light.porch_lantern', 'light.living_room_standing_lamp', 'light.studio_desk'], brightness: 0.6 });
+    await until(() => lightCalls('light.studio_desk').length === 1 && c.of('toast').length > 0);
+    await sleep(600);
+    const toasts = c.of('toast');
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatchObject({ type: 'toast', kind: 'error' });
+    expect(toasts[0]!.text).toBe("2 lights didn't respond: Porch Lantern, Living Room Standing Lamp. Check they're powered and online in Home Assistant.");
     fake.failService = null;
     await sleep(450);
     await c.req({ type: 'set', lightIds: ['light.porch_lantern'], brightness: 0.7 });
     await until(() => fake.getState('light.porch_lantern')?.attributes.brightness === Math.round(0.7 * 255));
+  });
+
+  it('a light group and its members in one action: the group alone when they match, the members alone when they differ', async () => {
+    const group = app.live.lightIds().find((id) => app.live.light(id)?.members?.length)!;
+    const members = app.live.light(group)!.members!;
+    expect(members.length).toBeGreaterThan(1);
+    const ids = () => fake.calls.map((x) => x.target.entity_id);
+    await c.req({ type: 'setMany', items: [group, ...members].map((lightId) => ({ lightId, hs: [200, 1] })) });
+    await sleep(500);
+    expect(ids()).toEqual([group]);
+    await sleep(450);
+    fake.calls.length = 0;
+    await c.req({ type: 'setMany', items: [{ lightId: group, hs: [10, 1] }, ...members.map((lightId, i) => ({ lightId, hs: [100 + i * 60, 1] }))] });
+    await sleep(500);
+    expect(ids().sort()).toEqual([...members].sort());
+    await sleep(450);
+    fake.calls.length = 0;
+    await c.req({ type: 'power', lightIds: [...members, group], on: false });
+    await sleep(500);
+    expect(ids()).toEqual([group]);
+    await sleep(450);
+    fake.calls.length = 0;
+    await c.req({ type: 'setMany', items: [{ lightId: 'light.studio_desk', hs: [30, 1] }, { lightId: 'light.studio_desk', brightness: 0.4 }] });
+    await sleep(500);
+    expect(ids()).toEqual(['light.studio_desk']);
+  });
+
+  it('tells browsers when Home Assistant drops and comes back, without a toast per light', async () => {
+    expect(await until(() => c.of('ha').at(-1))).toEqual({ type: 'ha', connected: true });
+    fake.dropClients();
+    await until(() => c.of('ha').some((m) => !m.connected), 3000);
+    await c.req({ type: 'set', lightIds: ['light.porch_lantern', 'light.studio_desk'], brightness: 0.5 }).catch(() => {});
+    await until(() => c.of('ha').at(-1)?.connected === true, 8000);
+    expect(c.of('toast').filter((t) => t.kind === 'error')).toEqual([]);
   });
 
   it('persists settings, broadcasts them and applies them to the model', async () => {

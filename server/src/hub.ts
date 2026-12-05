@@ -11,7 +11,7 @@ import type { ColourSource, DriverStatus, EffectParams, Hs, LightPatch, ServerMe
 import { applySettingsPatch, MAX_STOPS, parseHs, SettingsError } from './settings.js';
 import type { Store } from './store.js';
 
-export const VERSION = '0.2.1';
+export const VERSION = '0.2.2';
 /** Light patches go out at most this often (≤ 10 messages/s). */
 export const PATCH_INTERVAL_MS = 100;
 /** Test blink: on at full for this long, then restore. */
@@ -31,6 +31,30 @@ export interface HubDeps {
   sources?: { list(): ColourSource[]; on(event: 'list', fn: () => void): unknown };
   /** Called after settings changed. */
   onSettings?: () => void;
+  /** Is the Home Assistant link up? (sent to browsers as `ha` after hello) */
+  haConnected?: () => boolean;
+}
+
+/** One command per entity and action: duplicates merge (later fields win); a light group and its members never both get
+ *  one. The group alone when its listed members want the same as the group; otherwise the members alone (members the
+ *  action left out get the group's values). */
+export function onePerEntity(cmds: DriverCommand[], light: (id: string) => { members?: string[] } | undefined): DriverCommand[] {
+  const by = new Map<string, DriverCommand>();
+  for (const c of cmds) by.set(c.lightId, { ...(by.get(c.lightId) ?? {}), ...c });
+  const val = (c: DriverCommand) => JSON.stringify([c.on, c.hs, c.kelvin, c.brightness, c.stops, c.transition]);
+  for (const gid of [...by.keys()]) {
+    const g = by.get(gid);
+    const members = g ? (light(gid)?.members ?? []) : [];
+    const listed = members.filter((m) => by.has(m));
+    if (!g || !listed.length) continue;
+    if (listed.every((m) => val(by.get(m)!) === val(g))) {
+      for (const m of listed) by.delete(m);
+      continue;
+    }
+    by.delete(gid);
+    for (const m of members) if (!by.has(m) && light(m)) by.set(m, { ...g, lightId: m });
+  }
+  return [...by.values()];
 }
 
 class BadRequest extends Error {}
@@ -120,6 +144,7 @@ export class Hub {
     ws.on('close', () => this.browsers.delete(ws));
     this.send(ws, { type: 'hello', version: VERSION, settings: this.settings, wizardDone: this.settings.wizardDone, drivers: this.driverStatus() });
     this.send(ws, { type: 'snapshot', ...this.snapshot() });
+    if (this.d.haConnected) this.send(ws, { type: 'ha', connected: this.d.haConnected() });
     ws.on('message', (raw) => {
       let msg: unknown;
       try {
@@ -137,6 +162,11 @@ export class Hub {
     if (now - (this.lastToast.get(text) ?? -Infinity) < TOAST_REPEAT_MS) return;
     this.lastToast.set(text, now);
     this.broadcast({ type: 'toast', text, kind });
+  }
+
+  /** The Home Assistant link went down or came back: browsers show or clear their banner. */
+  haLink(connected: boolean) {
+    if (!this.closed) this.broadcast({ type: 'ha', connected });
   }
 
   /** User driver status changed (e.g. a runtime error): resend settings + drivers to everyone. */
@@ -221,7 +251,8 @@ export class Hub {
         const transition = num(msg.transition, 'transition', 0, 300);
         if (base.hs === undefined && base.kelvin === undefined && base.brightness === undefined) throw new BadRequest('set needs hs, kelvin or brightness');
         effects.removeLights(ids);
-        for (const lightId of ids) limiter.submit({ lightId, ...base, ...(transition !== undefined ? { transition } : {}) });
+        const one = ids.map((lightId): DriverCommand => ({ lightId, ...base, ...(transition !== undefined ? { transition } : {}) }));
+        for (const c of onePerEntity(one, (x) => live.light(x))) limiter.submit(c);
         return;
       }
       case 'setMany': {
@@ -241,7 +272,7 @@ export class Hub {
           if (cmd.hs || cmd.kelvin !== undefined || cmd.brightness !== undefined || cmd.stops) cmds.push(cmd);
         }
         effects.removeLights(msg.items.map((i) => (i as Msg).lightId as string));
-        for (const c of cmds) limiter.submit(c);
+        for (const c of onePerEntity(cmds, (x) => live.light(x))) limiter.submit(c);
         if (Object.keys(storeStops).length) await this.saveStops(storeStops);
         return;
       }
@@ -249,7 +280,7 @@ export class Hub {
         const ids = this.knownLights(msg.lightIds);
         if (typeof msg.on !== 'boolean') throw new BadRequest('on must be true or false');
         if (!msg.on) effects.removeLights(ids);
-        for (const lightId of ids) limiter.submit({ lightId, on: msg.on });
+        for (const c of onePerEntity(ids.map((lightId) => ({ lightId, on: msg.on as boolean })), (x) => live.light(x))) limiter.submit(c);
         return;
       }
       case 'stops': {

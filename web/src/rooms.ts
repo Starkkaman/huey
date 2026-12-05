@@ -57,7 +57,7 @@ export function buildRooms() {
     c.onclick = () => toggleRoom(r.id, c); longPress(c, () => openBulbs(r.id));
     grid.append(c);
     // Row: checkbox + name (whole room), chevron (bulb sheet), then the dots under the name (single lights).
-    const row = el('div', 'rr', `<button class="rr-main" role="checkbox"><span class="cb">${I.tick}</span><span class="rr-n"><span class="nm"></span><i class="mring" title="Drifting"></i><span class="mtag kick"></span></span></button><button class="rr-more" aria-label="Pick bulbs in ${esc(r.name)}">›</button><div class="rr-dots"></div>`);
+    const row = el('div', 'rr', `<button class="rr-main" role="checkbox"><span class="cb">${I.tick}</span><span class="rr-n"><span class="nm"></span><i class="mring" title="Drifting"></i><span class="mtag kick"></span></span></button><button class="rr-more" aria-label="Pick lights in ${esc(r.name)}">›</button><div class="rr-dots"></div>`);
     row.dataset.room = r.id; row.querySelector('.nm')!.textContent = r.name;
     fillDots(row.querySelector('.rr-dots')!, ls);
     (row.querySelector('.rr-main') as HTMLElement).onclick = () => toggleRoom(r.id, row);

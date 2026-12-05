@@ -74,7 +74,8 @@ web/ — Vite + TS, no framework (base './' for ingress)
   src/state.ts — store: snapshot, light patches (null = field removed), hidden lights, selection, groups, local predictions (server wins after 1.5 s idle), strip stops
   src/colour.ts — colour model (hue/sat, disc kelvin), RGB, OKLab mixing, arc gradient, names
   src/wheel.ts — SVG wheel: hue ring, white disc (kelvin), brightness arc, glow
-  src/pucks.ts — pucks, labels, strip stop pucks + curve, drags (spin, saturation, stops, arc), tap-out
+  src/pucks.ts — pucks (keyboard sliders), labels, strip stop pucks + curve, drags (spin, saturation, stops, arc), tap-out,
+                 house dots (taps go to the nearest dot), frame loop that runs only while something moves (kick())
   src/harmony.ts — Same/Free/Complement/Analogous/Triad and sending colours (setMany items)
   src/rooms.ts — room cards (bulb dots, mini LED strips), tablet/desktop room rows (same tappable dots), bulb sheet
   src/rows.ts — selection row (summary, Clear + Undo, I/O paddle), options row (harmonies, Colours N popover)
@@ -94,7 +95,7 @@ test/fake-ha/ — fake Home Assistant for dev and tests
   src/fixture.ts — invented "Demo House" (areas, devices, entities, config entries, states, scenes, sun;
                    opt-in ESPHome "Demo Pixels" strip)
   src/server.ts — fake HA websocket (auth, get_states, subscribe_events, call_service incl. scene.create,
-                  recorded mqtt.publish / esphome.demo_pixels_* calls, registries; failService hook for tests)
+                  recorded mqtt.publish / esphome.demo_pixels_* calls, registries; failService and dropClients hooks for tests)
   src/wled.ts — fake WLED JSON API (/json/state, /json/info, /json/eff, /json/pal)
                   registries; failService hook for tests)
   src/wled.ts — fake WLED JSON API (/json/state, /json/info, /json/eff, /json/pal, /json/fxdata; options: firmware
@@ -113,7 +114,8 @@ test/ui/ — Playwright UI tests vs the dev stack (run: pw-node --test test/ui/u
   stack.mjs — starts fake HA + server + Vite on spare ports (ready when Vite and the server's HA link are up) (node test/ui/stack.mjs keeps it up); exposes ports, data dir, token; TIMEOUT (HUEY_UI_TIMEOUT) and slowDown (HUEY_UI_SLOW=1: 4x CPU throttle)
   ui.test.mjs — rooms, selection/Undo, no-shift, desktop row dots, ring spin (fake-HA hues + setMany), strip stops (stored / not supported yet),
                 Strip tab, OKLab arc hull, a11y/layout, fast drag vs rate limit, settings round-trip + hidden lights, effect params,
-                every effect button starts without an error
+                every effect button starts without an error; audit fixes A1–A15 (group dedupe, offline paddle + banner, nearest
+                house dot, white-only drag, keyboard sliders, idle loop, 360 px rows, tour vs ring, hint, reduced motion, copy)
   wizard.test.mjs — setup wizard (skip, hide lights, icons, preview sends nothing, Done, tour vs an open sheet at 1440/1024/390) and Settings (Test toast, room order), a11y/layout
 
 tools/dev.mjs — npm run dev: fake HA + server (tsx watch) + Vite

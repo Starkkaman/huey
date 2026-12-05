@@ -138,6 +138,24 @@ export function applyPatches(ps: LightPatch[]) {
   }
 }
 
+/* ---------- one message per entity ---------- */
+/** A light group and its members never both get a value in one message: the group alone when its listed members want
+ *  the same; otherwise the members alone (members left out get the group's value). Duplicates merge. */
+export function onePerEntity<T extends { lightId: string }>(items: T[]): T[] {
+  const by = new Map<string, T>();
+  for (const it of items) by.set(it.lightId, { ...(by.get(it.lightId) ?? {}), ...it });
+  const val = (x: T) => { const o: Record<string, unknown> = { ...x }; delete o.lightId; return JSON.stringify(o, Object.keys(o).sort()); };
+  for (const gid of [...by.keys()]) {
+    const g = by.get(gid), members = g ? (light(gid)?.members ?? []) : [], listed = members.filter((m) => by.has(m));
+    if (!g || !listed.length) continue;
+    if (listed.every((m) => val(by.get(m)!) === val(g))) { listed.forEach((m) => by.delete(m)); continue; }
+    by.delete(gid);
+    for (const m of members) if (!by.has(m) && light(m)) by.set(m, { ...g, lightId: m });
+  }
+  return [...by.values()];
+}
+export const oneIds = (ids: string[]) => onePerEntity(ids.map((lightId) => ({ lightId }))).map((x) => x.lightId);
+
 /* ---------- groups: follow the selection order; a strip is always its own group ---------- */
 export function computeGroups() {
   const ls = [...S.sel].map(light).filter((l): l is Light => !!l && avail(l) && canDim(l));

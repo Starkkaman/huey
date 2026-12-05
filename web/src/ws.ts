@@ -4,6 +4,7 @@
 // Preview mode (setup wizard's tour): messages that would change a light are dropped here, so nothing reaches the
 // server; taps see every message either way. request() sends with an id and resolves with the server's `result`.
 import { $ } from './dom';
+import { onePerEntity } from './state';
 import type { ClientMessage, ServerMessage, SetItem } from './types';
 
 type Result = { ok: boolean; error?: string };
@@ -24,7 +25,14 @@ export const onRecv = (fn: (m: ServerMessage) => void) => { inTaps.push(fn); };
 type Handler = (m: ServerMessage) => void;
 let ws: WebSocket | null = null;
 let handler: Handler = () => {};
-let delay = 500, everOpen = false, retry = 0;
+let delay = 500, everOpen = false, retry = 0, haDown = false;
+export const OFFLINE = 'Can’t reach Home Assistant — retrying';
+/** Is the link to Huey up? (nothing that changes a light can be sent when it isn't) */
+export const online = () => !!ws && ws.readyState === WebSocket.OPEN;
+/** The server says whether Home Assistant is reachable: one banner for the whole app, not a toast per light. */
+export function haLink(up: boolean) { haDown = !up; banner(haDown ? OFFLINE : null); }
+/** Point at the banner again (an action was refused while offline). */
+export function nudgeBanner() { const b = $('#conn'); if (b.hidden) return; b.classList.remove('nudge'); void b.offsetWidth; b.classList.add('nudge'); }
 
 export function wsUrl(): string {
   const url = new URL('api/ws', location.href);
@@ -46,7 +54,7 @@ function open() {
   clearTimeout(retry);
   const s = new WebSocket(wsUrl());
   ws = s;
-  s.addEventListener('open', () => { delay = 500; everOpen = true; banner(null); });
+  s.addEventListener('open', () => { delay = 500; everOpen = true; banner(haDown ? OFFLINE : null); });
   s.addEventListener('message', (ev) => {
     let m: unknown;
     try { m = JSON.parse(String(ev.data)); } catch { return; }
@@ -59,7 +67,7 @@ function open() {
   s.addEventListener('close', () => {
     if (ws !== s) return;
     ws = null;
-    banner(everOpen ? 'Reconnecting…' : 'Connecting…');
+    banner(everOpen ? OFFLINE : 'Connecting…');
     retry = window.setTimeout(open, delay + Math.random() * delay * 0.3);
     delay = Math.min(delay * 2, 10000);
   });
@@ -94,7 +102,7 @@ function flush() {
   timer = 0;
   if (!want.size) return;
   last = performance.now();
-  send({ type: 'setMany', items: [...want.values()] });
+  send({ type: 'setMany', items: onePerEntity([...want.values()]) });
   want.clear();
 }
 /** Drop anything still queued for these lights (e.g. power off right after a drag). */

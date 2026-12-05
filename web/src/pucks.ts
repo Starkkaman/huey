@@ -1,12 +1,13 @@
-/* Pucks on the wheel, the strips' linked stop pucks, house dots, the 60 fps loop (springs, labels, harmony line,
-   brightness arc, glow) and the pointers: grab the nearest puck; elsewhere on the ring (or on a strip's line) spin the
+/* Pucks on the wheel, the strips' linked stop pucks, house dots, the frame loop (springs, labels, harmony line,
+   brightness arc, glow; it runs only while something moves: kick() starts it) and the pointers (and keys: a puck is a
+   slider, arrows nudge it): grab the nearest puck; elsewhere on the ring (or on a strip's line) spin the
    whole selection (round = hue, in/out = saturation); the arc round the top is brightness. */
-import { clamp, css, gradCss, ink, isW, rgbOf, type C, type RGB } from './colour';
+import { clamp, css, gradCss, ink, isW, K0, K1, rgbOf, type C, type RGB } from './colour';
 import { fixSvg } from './icons';
 import { el, toast } from './dom';
 import { OFF, applyAll, collapsed, hOff, push, sendBri, sendStrip, slots } from './harmony';
 import {
-  L, S, allIds, avail, canDim, cur, curB, followLights, hasStrip, isOn, isStrip, NS, rgbL, runOf, setStripPv, shown, shownLights, stopsOf, touch, type Group,
+  L, S, allIds, avail, canColor, canDim, cur, curB, followLights, hasStrip, isOn, isStrip, NS, rgbL, runOf, setStripPv, shown, shownLights, stopsOf, touch, type Group,
 } from './state';
 import type { Wheel } from './wheel';
 
@@ -33,10 +34,24 @@ export function initPucks(w: Wheel, hooks: PuckHooks) {
   W.wrap.addEventListener('pointermove', pmove);
   W.wrap.addEventListener('pointerup', pup);
   W.wrap.addEventListener('pointercancel', pup);
-  void document.fonts.ready.then(resetLabels);
-  requestAnimationFrame(frame);
+  void document.fonts.ready.then(() => { resetLabels(); kick(); });
+  kick();
 }
 export const resetLabels = () => [...Object.values(pk), ...Object.values(spk).flat()].forEach((p) => (p.lw = 0));
+/** Keys on a focused puck: ←/→ hue (or warmer/cooler for a white), ↑/↓ saturation (warmer/cooler); Shift = a bigger step. */
+function puckKey(key: string, ev: KeyboardEvent) {
+  const gi = S.groups.findIndex((x) => x.key === key), g = S.groups[gi]; if (!g) return;
+  const dx = ev.key === 'ArrowRight' ? 1 : ev.key === 'ArrowLeft' ? -1 : 0, dy = ev.key === 'ArrowUp' ? 1 : ev.key === 'ArrowDown' ? -1 : 0;
+  if (!dx && !dy) return;
+  ev.preventDefault();
+  const c = S.gc[g.key]!, big = ev.shiftKey;
+  const n: C = isW(c) ? { k: clamp(c.k + (dx || dy) * (big ? 500 : 100), K0, K1), y: c.y ?? 0 }
+    : dx ? { h: (((c.h + dx * (big ? 30 : 5)) % 360) + 360) % 360, s: c.s } : { h: c.h, s: clamp(c.s + dy * (big ? 20 : 5), 30, 100) };
+  takeOver(S.mode !== 'free' ? allIds() : g.ids);
+  moveTo(gi, g.kind === 'strip' ? 0 : -1, n);
+  allIds().forEach(touch); H.renderAll();
+}
+const valueText = (c: C) => (isW(c) ? `White ${c.k} K` : `Hue ${Math.round(c.h)}°, saturation ${Math.round(c.s)}%`);
 
 /** Make the DOM pucks match the groups (one per group; a strip is N stop pucks with a hidden ghost). */
 export function syncPucks() {
@@ -45,6 +60,10 @@ export function syncPucks() {
     if (pk[g.key]) continue;
     const e = el('div', 'puck' + (g.kind === 'strip' ? ' pill ghost' : ''), '<span class="fi"></span><span class="lab"></span>');
     e.querySelector('.lab')!.textContent = g.name;
+    if (g.kind !== 'strip') {
+      e.tabIndex = 0; e.setAttribute('role', 'slider'); e.setAttribute('aria-label', g.name + ' colour');
+      const key = g.key; e.addEventListener('keydown', (ev) => puckKey(key, ev));
+    }
     if (g.kind !== 'room') e.querySelector('.fi')!.innerHTML = fixSvg(L(g.ids[0]!));
     e.dataset.key = g.key; W.pucks.append(e);
     const p = W.ptOf(S.gc[g.key]!); pk[g.key] = { el: e, x: p.x, y: p.y, vx: 0, vy: 0 };
@@ -102,6 +121,8 @@ function setBriAll(v: number) { sendBri(allIds(), v); }
 function amove(e: PointerEvent) { const { x, y } = W.local(e); setBriAll(W.briAt(x, y)); }
 
 function pdown(e: PointerEvent) {
+  kick();
+  if (!S.sel.size) { const d = hdotAt(e.clientX, e.clientY); if (d) { H.pickRoom(d.dataset.room!); return; } } // nearest house dot
   const { x, y } = W.local(e), r = Math.hypot(x, y);
   if (r > W.RA + 22) { if (S.sel.size) held.set(e.pointerId, { empty: true, x0: e.clientX, y0: e.clientY, gi: -1, stop: -1, tap: false }); return; } // empty corner: a tap clears
   if (r > W.R + 8) { // brightness arc
@@ -139,6 +160,7 @@ function grab(h: Hold) { // the finger moved: take these lights back from whatev
 function pmove(e: PointerEvent) {
   if (arcHold === e.pointerId) return amove(e);
   const h = held.get(e.pointerId); if (!h || h.empty) return;
+  kick();
   if (h.tap) { if (Math.hypot(e.clientX - h.x0, e.clientY - h.y0) < 6) return; grab(h); }
   const { x, y } = W.local(e);
   if (h.rot) {
@@ -148,15 +170,26 @@ function pmove(e: PointerEvent) {
     S.groups.forEach((g, i) => { if (g.kind !== 'strip' && h.c0![i]) { S.gc[g.key] = tw(h.c0![i]!); push(g); } });
     return;
   }
-  const p = W.colourAt(x, y), q = W.clampPt(x, y), g = S.groups[h.gi]; if (!g) return;
+  const g = S.groups[h.gi]; if (!g) return;
+  let p = W.colourAt(x, y), q = W.clampPt(x, y);
+  // white-only lights: the dot stays in the white centre (on its edge when the finger is out on the ring)
+  if (S.mode === 'free' && g.kind !== 'strip' && g.ids.every((id) => !canColor(L(id)))) {
+    const r = Math.hypot(x, y), lim = W.Ri - 14, k = r > lim ? lim / r : 1;
+    p = W.colourAt(x * k, y * k); q = W.ptOf(p);
+  }
   h.x = q.x; h.y = q.y;
+  moveTo(h.gi, h.stop, p);
+}
+/** Put group gi (stop `stop` of a strip) at colour p: a harmony turns the whole set, Free moves just this one. */
+function moveTo(gi: number, stop: number, p: C) {
+  const g = S.groups[gi]; if (!g) return;
   if (S.mode !== 'free') { // a harmony: any puck (a stop too) turns the whole set
-    const sl = slots(), n = sl.length, k = Math.max(0, sl.findIndex((s) => s.gi === h.gi && s.j === (g.kind === 'strip' ? Math.max(0, h.stop) : -1)));
+    const sl = slots(), n = sl.length, k = Math.max(0, sl.findIndex((s) => s.gi === gi && s.j === (g.kind === 'strip' ? Math.max(0, stop) : -1)));
     applyAll(true, isW(p) || S.mode === 'same' ? p : { h: (((p.h - hOff(S.mode, k, n) + hOff(S.mode, 0, n)) % 360) + 360) % 360, s: p.s });
     return;
   }
-  if (h.stop >= 0 && g.kind === 'strip') {
-    const st = stopsOf(g.key).map((c) => ({ ...c })); st[h.stop] = p;
+  if (stop >= 0 && g.kind === 'strip') {
+    const st = stopsOf(g.key).map((c) => ({ ...c })); st[stop] = p;
     setStripPv(g.key, st); sendStrip(g.key, st); return;
   }
   S.gc[g.key] = p; push(g);
@@ -176,34 +209,49 @@ function pup(e: PointerEvent) {
 let hdots: HTMLElement | null = null;
 export function renderHouseDots() {
   hdots ??= W.wrap.appendChild(el('div', 'hdots'));
+  // the "Pick a room" hint sits at --hy below the centre: dots keep off it
+  const hw = (W.hint.offsetWidth || 190) / 2 + 12, hh = (W.hint.offsetHeight || 26) / 2 + 12, hy = W.Ri * 0.66;
   if (S.sel.size) { if (hdots.firstChild) hdots.innerHTML = ''; return; }
   const placed: { x: number; y: number }[] = [], frag = document.createDocumentFragment();
   for (const l of shownLights()) {
     if (!avail(l) || !isOn(l) || !S.rooms.some((r) => r.id === l.roomId && !r.hidden)) continue;
     const c: C = canDim(l) ? cur(l) : { k: 2600, y: 0 }, rgb = rgbL(l); let p = W.ptOf(c);
     for (let k = 1; k < 14 && placed.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < 13); k++) { const o = W.ptOf(c), a = k * 2.4; p = { x: o.x + 8 * Math.sqrt(k) * Math.cos(a), y: o.y + 8 * Math.sqrt(k) * Math.sin(a) }; }
+    if (Math.abs(p.x) < hw && Math.abs(p.y - hy) < hh) p = { x: p.x, y: p.y < hy ? hy - hh : hy + hh };
     placed.push(p);
     const d = el('button', 'hdot hit'); d.setAttribute('aria-label', `${l.name}: pick the room`); d.dataset.room = l.roomId; d.dataset.l = l.id;
     d.style.transform = `translate(${W.S / 2 + p.x}px,${W.S / 2 + p.y}px)`; d.style.setProperty('--c', css(rgb)); d.style.setProperty('--g', css(rgb, 0.6));
     d.innerHTML = `<span class="fi">${fixSvg(l)}</span>`; d.style.setProperty('--ink', ink(rgb));
     if (isStrip(l)) { const st = stopsOf(l.id); d.classList.add('hstrip'); d.style.setProperty('--grad', gradCss(st)); d.style.setProperty('--ink', ink(rgbOf(st[Math.min(1, st.length - 1)]!))); }
-    d.addEventListener('pointerdown', (ev) => ev.stopPropagation());
-    d.onclick = () => H.pickRoom(l.roomId);
+    d.onclick = (ev) => { if (ev.detail === 0) H.pickRoom(l.roomId); }; // keys (Enter/Space); pointers go through hdotAt
     frag.append(d);
   }
   hdots.replaceChildren(frag);
 }
+const HIT = 22; // a house dot answers within 22 px of its centre (a 44 px target); the nearest centre wins, so no overlaps
+function hdotAt(cx: number, cy: number): HTMLElement | null {
+  let best: HTMLElement | null = null, bd = HIT;
+  for (const d of hdots?.querySelectorAll<HTMLElement>('.hdot') ?? []) {
+    const r = d.getBoundingClientRect(), dd = Math.hypot(r.left + r.width / 2 - cx, r.top + r.height / 2 - cy);
+    if (dd <= bd) { bd = dd; best = d; }
+  }
+  return best;
+}
 
-/* ---------- 60 fps loop ---------- */
+/* ---------- frame loop: runs while a finger is down or a puck is still springing, then stops until kick() ---------- */
 const CREAM = (): RGB => (document.documentElement.dataset.mode === 'night' ? [232, 220, 192] : [176, 156, 112]);
-let fN = 0;
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+let fN = 0, raf = 0, calm = 0, moving = false;
+/** Something may have changed: draw frames until everything has settled. */
+export function kick() { calm = 0; if (!raf) raf = requestAnimationFrame(frame); }
 const spring = (p: Puck, tg: { x: number; y: number }, hold: boolean) => {
-  if (hold) { p.x = tg.x; p.y = tg.y; p.vx = p.vy = 0; return; }
+  if (hold || still.matches) { p.x = tg.x; p.y = tg.y; p.vx = p.vy = 0; return; } // reduced motion: jump to place
   p.vx = (p.vx + (tg.x - p.x) * 0.16) * 0.74; p.vy = (p.vy + (tg.y - p.y) * 0.16) * 0.74; p.x += p.vx; p.y += p.vy;
+  if (Math.abs(tg.x - p.x) + Math.abs(tg.y - p.y) < 0.3 && Math.abs(p.vx) + Math.abs(p.vy) < 0.05) { p.x = tg.x; p.y = tg.y; p.vx = p.vy = 0; } else moving = true;
 };
 function frame() {
-  fN++;
-  if (!W.S) { requestAnimationFrame(frame); return; }
+  raf = 0; fN++; moving = false;
+  if (!W.S) return; // layout() sizes the wheel and kicks
   followLights();
   const S2 = W.S / 2, hold: Record<number, Hold> = {}, sHold: Record<string, Hold> = {};
   held.forEach((h) => { if (h.x == null || h.tap || h.rot) return; const g = S.groups[h.gi]; if (!g) return; if (h.stop >= 0) sHold[g.key + ':' + h.stop] = h; else hold[h.gi] = h; });
@@ -237,7 +285,9 @@ function frame() {
     p.el.style.setProperty('--pc', css(rgb)); p.el.style.setProperty('--pg', css(rgb, 0.3 + 0.5 * k)); p.el.classList.toggle('lit', on.length > 0);
     p.el.classList.toggle('wfx', g.ids.some((id) => !!runOf(id)));
     if (g.kind === 'bulb') p.el.style.setProperty('--ink', ink(rgb));
-    p.el.classList.toggle('hide', one && i > 0);
+    p.el.classList.toggle('hide', one && i > 0); p.el.tabIndex = one && i > 0 ? -1 : 0;
+    const vt = valueText(S.gc[g.key]!);
+    if (p.el.getAttribute('aria-valuetext') !== vt) { p.el.setAttribute('aria-valuetext', vt); p.el.setAttribute('aria-valuenow', String(isW(S.gc[g.key]!) ? (S.gc[g.key] as { k: number }).k : Math.round((S.gc[g.key] as { h: number }).h))); }
     (p.el.querySelector('.lab') as HTMLElement).style.display = S.groups.length > 1 && !one ? '' : 'none';
   });
   placeLabels(one);
@@ -247,7 +297,8 @@ function frame() {
   const hn = S.mode === 'ana' ? hv.length : (offs ?? []).length;
   W.hline.setAttribute('d', hv.length > 1 ? hv.slice(0, hn).map((p, i) => (i ? 'L' : 'M') + (S2 + p.x) + ' ' + (S2 + p.y)).join('') + (S.mode === 'triad' && hv.length > 2 ? 'Z' : '') : '');
   arcAndGlow();
-  requestAnimationFrame(frame);
+  calm = moving || dragging() ? 0 : calm + 1;
+  if (calm < 3) raf = requestAnimationFrame(frame); // a few still frames, then stop (the glow updates every 2nd frame)
 }
 /* brightness arc: the fill runs through the picked lights' colours in selection order (a strip counts as its stops),
    mixed in OKLab between neighbours; nothing picked = the house average in cream */

@@ -84,7 +84,7 @@ function render() {
 /* ---------- 1. Welcome ---------- */
 const welcome = () => `<div class="wz-hero"><div class="wz-wheel" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
   <h1 class="wz-title">Huey</h1><p class="wz-lead">Every light in your home on one colour wheel.</p>
-  <p class="wz-p">Choose your lights, give them icons and try the wheel. Nothing in your home changes until you say so.</p></div>`;
+  <p class="wz-p">Pick your lights, give them icons and try the wheel. Nothing in your home changes until you say so.</p></div>`;
 
 /* ---------- 2. Your lights ---------- */
 function lights(body: HTMLElement) {

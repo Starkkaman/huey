@@ -11,6 +11,9 @@ Every message is `{ "type": "...", ... }`. Client → server messages may carry 
 - `settings` `{ settings, drivers: DriverStatus[] }` — after any change (also after `driversReload` and when a user
   driver records a new error).
 - `toast` `{ text, kind: "info"|"error" }` — e.g. a driver error.
+- `ha` `{ connected }` — the Home Assistant link: sent after the snapshot on connect and whenever it drops or comes
+  back. While it's down the client shows one banner ("Can't reach Home Assistant — retrying") instead of a toast per
+  light; failed calls while HA is down make no toast.
 
 ```ts
 type Room = { id: string; name: string; order: number; hidden: boolean; lightIds: string[] };
@@ -122,7 +125,12 @@ app may `import type` them).
   `settings` broadcast.
 - Rate limits: one command in flight per light, coalesced to the latest wanted state, min interval per light =
   `rateLimits.lights[id]` ?? `rateLimits.drivers[driver]` ?? driver default (400 ms). Commands without a transition
-  get one of about the interval. Failed calls become an error `toast` (same text at most once per 5 s).
+  get one of about the interval. Failed calls become one error `toast` per burst (failures within 250 ms): "<name> didn't respond (<error>). Check
+  it's powered and online in Home Assistant." or "N lights didn't respond: <names>. Check they're …" (same text at
+  most once per 5 s).
+- One command per entity and action (`set`, `setMany`, `power`): duplicate items merge; a light group and its members
+  never both get one. The group alone when its listed members want the same values; otherwise the members alone (members
+  the action left out get the group's values). The client applies the same rule before sending.
 - In the add-on, HTTP, `/api/ws` and `/api/live` only accept the Supervisor ingress proxy (and loopback); others get 403
   (websockets: the upgrade is refused).
 

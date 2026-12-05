@@ -27,15 +27,15 @@ export function buildSettingsSheet(h: NonNullable<typeof hooks>) {
     <section class="ss"><h3 class="kick">Appearance</h3>
       <div class="seg sm" id="sTheme" role="group" aria-label="Theme"><button data-t="auto">Auto</button><button data-t="day">Day</button><button data-t="night">Night</button></div>
       <p class="ss-note" id="sThemeN"></p>
-      ${sw('sGlow', 'Glow', 'Soft light round pucks, bulbs and lit rooms')}
-      ${sw('sIcons', 'Light icons', 'A small fixture drawing on every bulb dot and puck')}
+      ${sw('sGlow', 'Glow', 'Soft light round pucks, lights and lit rooms')}
+      ${sw('sIcons', 'Light icons', 'A small fixture drawing on every light dot and puck')}
     </section>
     <section class="ss"><h3 class="kick">Rooms</h3><p class="ss-note">Drag the handle or use the arrows to reorder. Hidden rooms leave the main screen.</p><div class="srooms" id="sRooms"></div></section>
     <section class="ss"><h3 class="kick">Lights</h3><p class="ss-note">Test blinks a light once, so you can find it.</p><div id="sLights"></div></section>
     <section class="ss"><h3 class="kick">Drivers</h3><p class="ss-note">Drivers teach Huey lights Home Assistant can't drive fully, like pixel strips. They live in the add-on's <span class="mono">drivers</span> folder.</p>
       <div id="sDrivers"></div>
       <div class="ss-keys"><button class="key" id="sReload">Reload drivers</button><a class="key" href="${REPO}/blob/main/docs/DRIVERS.md" target="_blank" rel="noopener">Drivers guide</a></div></section>
-    <section class="ss"><h3 class="kick">Speed</h3><p class="ss-note">The shortest gap between two commands to one light, per driver. Slower is kinder to Zigbee and Wi-Fi bulbs.</p><div id="sSpeed"></div></section>
+    <section class="ss"><h3 class="kick">Speed</h3><p class="ss-note">The shortest gap between two commands to one light, per driver. Slower is kinder to Zigbee and Wi-Fi lights.</p><div id="sSpeed"></div></section>
     <section class="ss"><h3 class="kick">Setup</h3><button class="key" id="sSetup">Run setup again</button></section>
     <section class="ss"><h3 class="kick">About</h3><p class="ss-about">Huey <span id="sVer"></span> · every light in your home on one colour wheel.</p>
       <div class="ss-keys"><a class="key" href="${REPO}" target="_blank" rel="noopener">Source on GitHub</a><a class="key" href="${REPO}/blob/main/LICENSE" target="_blank" rel="noopener">MIT licence</a></div></section>

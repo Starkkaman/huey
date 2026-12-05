@@ -29,9 +29,9 @@ const tipText = (t: Tip) => (t.need && t.pick && dots() < t.need ? t.pick : t.te
 const TIPS: Tip[] = [
   { text: 'Tap a room card to pick all its lights. Tap again to let go.', target: () => box(visible(isTab() ? '#roomList .rr-main' : '#roomGrid .rcard')) },
   { text: 'Drag a dot round the ring to change its colour. Further out is richer.', target: () => wheelPart(1),
-    need: 1, pick: 'Tap a room first, then drag one of its dots round the ring to change its colour.' },
+    need: 1, pick: 'Pick a room first, then drag one of its dots round the ring to change its colour.' },
   { text: 'Drag a dot into the white centre for whites: warm on the left, cool on the right.', target: () => wheelPart(0.56),
-    need: 1, pick: 'Tap a room first, then drag a dot into the white centre for whites: warm on the left, cool on the right.' },
+    need: 1, pick: 'Pick a room first, then drag a dot into the white centre for whites: warm on the left, cool on the right.' },
   { text: 'With two or more dots, drag the empty ring to spin every colour at once.', target: () => wheelPart(1),
     need: 2, pick: 'Pick two rooms (or a room with two lights), then drag the empty ring to spin every colour at once.' },
   { text: 'Pick a harmony to keep the colours in step as you drag.', target: () => box(visible('#harmBtns')) ?? box($('#optRow')) },
@@ -108,6 +108,7 @@ function place(newTip = false) {
     const r = TIPS[tip]?.target() ?? null;
     side = !r ? 'bottom' : isTab() ? (r.x + r.w / 2 > innerWidth / 2 ? 'left' : 'right') : r.y + r.h / 2 > innerHeight / 2 ? 'top' : 'bottom';
     card.dataset.at = side;
+    if (!isTab()) fitPhone(card, r);
   }
   ring.hidden = !t;
   if (t) {
@@ -115,6 +116,13 @@ function place(newTip = false) {
     Object.assign(ring.style, { left: t.x - pad + 'px', top: t.y - pad + 'px', width: t.w + 2 * pad + 'px', height: t.h + 2 * pad + 'px' });
     ring.classList.toggle('round', !!t.round);
   }
+}
+/** Phones: the panel goes at the bottom and the page scrolls so the wheel's ring (and the tip's target) sit above it. */
+function fitPhone(card: HTMLElement, r: Rect | null) {
+  card.dataset.at = side = 'bottom';
+  const wb = $('#wheel').getBoundingClientRect(), R = wb.width / 2 - 34 + 4, ringBottom = wb.top + wb.height / 2 + R;
+  const need = Math.max(ringBottom, r ? r.y + r.h : 0) - (card.offsetTop - 6);
+  if (need > 0) scrollBy(0, need);
 }
 /** Shrink the panel to its tip and put it in the first corner clear of the sheet; hide it when no corner is. */
 function park(card: HTMLElement, sr: Rect) {
