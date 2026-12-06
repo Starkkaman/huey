@@ -35,14 +35,16 @@ export async function startStack({ base = 18000, log = false } = {}) {
   for (const p of procs) {
     p.stdout.setEncoding('utf8'); p.stderr.setEncoding('utf8');
     if (log) { p.stdout.on('data', (d) => process.stdout.write(d)); p.stderr.on('data', (d) => process.stderr.write(d)); }
+    else { p.stdout.resume(); p.stderr.resume(); } // drain: a full pipe would block the child's writes
   }
   const url = `http://127.0.0.1:${ports.vite}/`;
   const t0 = Date.now();
   for (;;) {
     // Vite is often up before the server (tsx compiles first): wait for both, and for the server's HA link.
     try {
-      const health = await (await fetch(`http://127.0.0.1:${ports.server}/api/health`)).json();
-      if (health.ha && (await fetch(url)).ok) break;
+      // bounded: a socket that accepts but never answers must not hang the start
+      const health = await (await fetch(`http://127.0.0.1:${ports.server}/api/health`, { signal: AbortSignal.timeout(2000) })).json();
+      if (health.ha && (await fetch(url, { signal: AbortSignal.timeout(5000) })).ok) break;
     } catch { /* not up yet */ }
     if (Date.now() - t0 > 30000) { for (const p of procs) p.kill('SIGTERM'); throw new Error('dev stack did not start'); }
     await new Promise((r) => setTimeout(r, 250));
@@ -50,8 +52,15 @@ export async function startStack({ base = 18000, log = false } = {}) {
   return {
     url, ports, data, token: env.HUEY_HA_TOKEN,
     async stop() {
-      for (const p of procs) if (p.exitCode === null) p.kill('SIGTERM');
-      await new Promise((r) => setTimeout(r, 300));
+      // wait for each child to exit (SIGKILL after 5 s): a child left running keeps this test file's process alive
+      await Promise.all(procs.map((p) => {
+        if (p.exitCode !== null || p.signalCode !== null) return undefined;
+        return new Promise((r) => {
+          const k = setTimeout(() => p.kill('SIGKILL'), 5000);
+          p.once('exit', () => { clearTimeout(k); r(); });
+          p.kill('SIGTERM');
+        });
+      }));
       rmSync(data, { recursive: true, force: true });
     },
   };

@@ -37,6 +37,7 @@ jobs:
   ui:
     name: UI tests (Playwright vs the fake HA)
     runs-on: ubuntu-24.04  # Playwright has no Chromium build for ubuntu-latest (26.04) yet
+    timeout-minutes: 20  # a passing run takes a few minutes; a hang must never hold a runner for GitHub's 6 h default
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -52,7 +53,9 @@ jobs:
       - name: UI tests
         env:
           HUEY_UI_ARTIFACTS: ui-failures  # the wizard tests screenshot every open page when one fails
-        run: node --test --test-concurrency=1 test/ui/ui.test.mjs test/ui/wizard.test.mjs
+        timeout-minutes: 10
+        # --test-timeout: a single stuck test fails after 2 min instead of stalling the run
+        run: node --test --test-concurrency=1 --test-timeout=120000 test/ui/ui.test.mjs test/ui/wizard.test.mjs
       - name: Upload UI failure screenshots
         if: failure()
         uses: actions/upload-artifact@v7

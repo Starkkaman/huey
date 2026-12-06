@@ -27,7 +27,11 @@ async function waitFor(fn, ms = 5000, what = 'condition') {
     await sleep(100);
   }
 }
-const wsOpen = (url) => new Promise((res, rej) => { const s = new WS(url); s.once('open', () => res(s)); s.once('error', rej); });
+/** Settles p, or rejects after ms: a lost message must fail the test, never hang the run. */
+const within = (p, ms, what) => {
+  let t; const timer = new Promise((_, rej) => { t = setTimeout(() => rej(new Error(`no ${what} within ${ms} ms`)), ms); });
+  return Promise.race([p, timer]).finally(() => clearTimeout(t));
+};
 /** A side connection to the Huey server: sends msg (if any), returns { hello, result }. The listener goes on before
  *  `open`: the server's hello can arrive in the same tick. */
 async function huey(msg) {
@@ -46,16 +50,24 @@ async function huey(msg) {
 }
 /** A connection to the fake HA: get_states and the state_changed events. */
 async function ha() {
-  const s = await wsOpen(`ws://127.0.0.1:${stack.ports.ha}/api/websocket`);
+  // The listener goes on before `open`: fake HA sends auth_required as soon as the socket is up, and it can arrive in
+  // the same read as the upgrade response, i.e. before an `await` on `open` gets to add the listener (lost, and the
+  // auth wait then hung the whole run forever).
+  const s = new WS(`ws://127.0.0.1:${stack.ports.ha}/api/websocket`);
   let n = 0; const wait = new Map(), events = [];
-  await new Promise((res) => s.on('message', (d) => {
-    const m = JSON.parse(String(d));
-    if (m.type === 'auth_required') s.send(JSON.stringify({ type: 'auth', access_token: stack.token }));
-    else if (m.type === 'auth_ok') res();
-    else if (m.type === 'result') wait.get(m.id)?.(m);
-    else if (m.type === 'event') events.push(m.event);
-  }));
-  const cmd = (m) => new Promise((res) => { const id = ++n; wait.set(id, res); s.send(JSON.stringify({ ...m, id })); });
+  try {
+    await within(new Promise((res, rej) => {
+      s.once('error', rej);
+      s.on('message', (d) => {
+        const m = JSON.parse(String(d));
+        if (m.type === 'auth_required') s.send(JSON.stringify({ type: 'auth', access_token: stack.token }));
+        else if (m.type === 'auth_ok') res();
+        else if (m.type === 'result') wait.get(m.id)?.(m);
+        else if (m.type === 'event') events.push(m.event);
+      });
+    }), TIMEOUT, 'fake HA auth');
+  } catch (e) { s.terminate(); throw e; }
+  const cmd = (m) => { const id = ++n; return within(new Promise((res) => { wait.set(id, res); s.send(JSON.stringify({ ...m, id })); }), TIMEOUT, `fake HA answer to ${m.type}`).finally(() => wait.delete(id)); };
   return {
     events, close: () => s.close(),
     subscribe: () => cmd({ type: 'subscribe_events', event_type: 'state_changed' }),

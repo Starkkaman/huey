@@ -56,12 +56,16 @@ async function resetSettings() {
 async function haStates() {
   const s = new WS(`ws://127.0.0.1:${stack.ports.ha}/api/websocket`);
   try {
-    return await new Promise((res) => s.on('message', (d) => {
-      const m = JSON.parse(String(d));
-      if (m.type === 'auth_required') s.send(JSON.stringify({ type: 'auth', access_token: stack.token }));
-      else if (m.type === 'auth_ok') s.send(JSON.stringify({ id: 1, type: 'get_states' }));
-      else if (m.type === 'result') res(new Map(m.result.map((x) => [x.entity_id, x])));
-    }));
+    return await new Promise((res, rej) => {
+      const t = setTimeout(() => rej(new Error('no states from fake HA')), T); // a lost message fails, never hangs
+      s.once('error', (e) => { clearTimeout(t); rej(e); });
+      s.on('message', (d) => {
+        const m = JSON.parse(String(d));
+        if (m.type === 'auth_required') s.send(JSON.stringify({ type: 'auth', access_token: stack.token }));
+        else if (m.type === 'auth_ok') s.send(JSON.stringify({ id: 1, type: 'get_states' }));
+        else if (m.type === 'result') { clearTimeout(t); res(new Map(m.result.map((x) => [x.entity_id, x]))); }
+      });
+    });
   } finally { s.close(); }
 }
 const hueOf = (st, id) => st.get(id)?.attributes.hs_color?.[0];
