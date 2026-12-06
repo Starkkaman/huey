@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { slowDown, startStack } from './stack.mjs';
+import { TIMEOUT, slowDown, startStack } from './stack.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -653,6 +653,60 @@ describe('Huey UI: audit fixes (0.2.2)', () => {
     const pos = () => p.$$eval('#wheel .puck', (es) => es.map((e) => e.style.transform));
     const a = await pos(); await p.waitForTimeout(800); const b = await pos();
     assert.deepEqual(a, b, 'reduced motion: pucks jump to place');
+    await p.context().close();
+  });
+});
+
+describe('Huey UI: room on-counts and colour scene names (0.2.3)', () => {
+  test('B1. desktop room rows show their on-count, live; 13 px or more', async () => {
+    const p = await open(1440, 900);
+    const row = '#roomList .rr[data-room="kitchen"]';
+    const st = (sel) => p.$eval(`${sel} .rr-st`, (e) => e.textContent);
+    const all = await p.$$eval('#roomList .rr', (es) => es.map((e) => [e.dataset.room, e.querySelector('.rr-st')?.textContent ?? null, e.querySelector('.rr-st') ? parseFloat(getComputedStyle(e.querySelector('.rr-st')).fontSize) : 0]));
+    assert.ok(all.length >= 4, 'rows render');
+    for (const [room, text, px] of all) {
+      assert.match(String(text), /^(All on|All off|Offline|\d+ of \d+ on)$/, `${room}: "${text}"`);
+      assert.ok(px >= 13, `${room}: ${px}px`);
+    }
+    const ids = await p.$$eval(`${row} .bd`, (es) => es.map((e) => e.dataset.l));
+    assert.equal(ids.length, 3);
+    assert.equal((await huey({ type: 'power', lightIds: ids, on: false })).result.ok, true);
+    await waitFor(async () => (await st(row)) === 'All off', TIMEOUT, 'kitchen: All off');
+    assert.equal((await huey({ type: 'power', lightIds: [ids[0]], on: true })).result.ok, true);
+    await waitFor(async () => (await st(row)) === '1 of 3 on', TIMEOUT, 'kitchen: 1 of 3 on');
+    assert.equal((await huey({ type: 'power', lightIds: ids, on: true })).result.ok, true);
+    await waitFor(async () => (await st(row)) === 'All on', TIMEOUT, 'kitchen: All on');
+    // the studio spot is unavailable: counts are over the lights that are online
+    assert.match(await st('#roomList .rr[data-room="studio"]'), /^(All on|All off|\d+ of 1 on)$/);
+    await p.context().close();
+  });
+
+  test('B2. the save sheet names the scene after its colours; editable; a duplicate gets " 2"', async () => {
+    const p = await open(1440, 900);
+    const all = await p.evaluate(() => window.__recv.find((m) => m.type === 'snapshot').lights.filter((l) => !l.members).map((l) => l.id));
+    const scenes0 = await p.evaluate(() => window.__recv.filter((m) => m.type === 'snapshot').at(-1).scenes.map((s) => s.id));
+    const blue = ['light.kitchen_pendant_left', 'light.kitchen_pendant_right'];
+    assert.equal((await huey({ type: 'power', lightIds: all.filter((i) => !blue.includes(i)), on: false })).result.ok, true);
+    assert.equal((await huey({ type: 'set', lightIds: blue, hs: [235, 90], brightness: 80 })).result.ok, true);
+    await waitFor(async () => {
+      const ls = await Promise.all(all.map((i) => srvLight(p, i)));
+      return ls.every((l) => !l || !l.available || (blue.includes(l.id) ? l.on && Math.abs((l.hs?.[0] ?? 0) - 235) < 2 : !l.on));
+    }, TIMEOUT, 'the house: two deep blue pendants, the rest off');
+    const name = () => p.$eval('#recN', (e) => e.value);
+    await p.click('#saveB');
+    await waitFor(() => p.$eval('#saveSheet', (e) => e.classList.contains('open')), 3000, 'save sheet open');
+    assert.equal(await name(), 'Deep blue');
+    await p.click('#recGo');
+    await waitFor(() => p.evaluate(() => window.__recv.some((m) => m.type === 'snapshot' && m.scenes.some((s) => s.id === 'scene.deep_blue'))), TIMEOUT, 'scene.deep_blue saved');
+    await p.waitForTimeout(300);
+    await p.click('#saveB');
+    assert.equal(await name(), 'Deep blue 2', 'a duplicate is numbered');
+    await p.fill('#recN', 'Blue hour');
+    await p.click('#recGo');
+    const saves = (await sent(p, 'sceneSave')).map((m) => m.name);
+    assert.deepEqual(saves, ['Deep blue', 'Blue hour'], 'the edited name is the one saved');
+    const scenes1 = await p.evaluate(() => window.__recv.filter((m) => m.type === 'snapshot').at(-1).scenes.map((s) => s.id));
+    for (const id of scenes0) assert.ok(scenes1.includes(id), `existing scene ${id} kept`);
     await p.context().close();
   });
 });

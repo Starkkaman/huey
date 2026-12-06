@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3
+
+- New: a saved scene gets a name that describes its colours, such as "Gold + Teal", "Warm white" or "Deep blue", instead of "Evening 21:30". You can still change the name before saving. If a scene already has that name, the new one gets " 2", " 3" and so on, so saving never replaces an existing scene.
+- New: on tablets and computers each room row says how many of its lights are on ("3 of 5 on", "All on", "All off", or "Offline" when none of them can be reached), and keeps it up to date.
+
 ## 0.2.2
 
 - Fix: picking a room with a light group no longer sends every change twice (to the group and to its lights). Each light gets one command: the group when they all match, the single lights when their colours differ.

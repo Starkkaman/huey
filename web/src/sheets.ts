@@ -3,7 +3,8 @@
 import { css } from './colour';
 import { $, $$, el, toast } from './dom';
 import { I } from './icons';
-import { S, avail, rgbL, shown } from './state';
+import { sceneName, uniqueName, type Lit } from './scene-name';
+import { S, avail, canDim, cur, curB, isStrip, rgbL, shown, stopsOf } from './state';
 import { send } from './ws';
 
 let sheetOn: HTMLElement | null = null;
@@ -46,18 +47,33 @@ export function initSheets(opts: { isTab(): boolean; renderFx(): void }) {
   // save the house as a scene
   $('#saveB').onclick = () => {
     const ls = [...S.lights.values()];
-    ($('#recN') as HTMLInputElement).value = stamp();
+    ($('#recN') as HTMLInputElement).value = defaultName();
     $('#recK').textContent = `${ls.filter(avail).length} online lights · ${ls.filter((l) => avail(l) && l.on).length} on`;
     $('#recSnap').innerHTML = ls.filter((l) => avail(l) && shown(l)).map((l) => `<i style="--c:${css(rgbL(l))};--g:${css(rgbL(l), 0.5)}"></i>`).join('');
     openSheet('#saveSheet');
   };
   $('#recNo').onclick = closeSheet;
   $('#recGo').onclick = () => {
-    const name = ($('#recN') as HTMLInputElement).value.trim() || stamp();
+    // never the name (= HA scene id) of an existing scene: saving it would overwrite that scene
+    const name = uniqueName(($('#recN') as HTMLInputElement).value.trim() || defaultName(), takenNames());
     send({ type: 'sceneSave', name }); closeSheet(); toast(`Saving "${name}" as a scene`);
   };
 }
-const stamp = () => { const d = new Date(); return 'Evening ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+const takenNames = () => S.scenes.flatMap((s) => [s.name, s.id]);
+/** The colours lit now (what the scene will hold: lights, not groups), weighted by brightness; strips per stop. */
+function litColours(): Lit[] {
+  const out: Lit[] = [];
+  for (const l of S.lights.values()) {
+    if (!avail(l) || !shown(l) || l.members) continue;
+    const w = canDim(l) ? curB(l) / 100 : 0.7;
+    if (!canDim(l)) { out.push({ c: { k: 2600 }, kelvin: 2600, w }); continue; }
+    if (isStrip(l)) { const st = stopsOf(l.id); for (const c of st) out.push({ c, w: w / st.length }); continue; }
+    out.push({ c: cur(l), kelvin: l.mode === 'white' ? l.kelvin : undefined, w });
+  }
+  return out;
+}
+/** Default name: the one or two dominant colours ("Gold + Teal"), numbered if a scene has it already. */
+const defaultName = () => uniqueName(sceneName(litColours()), takenNames());
 
 let scSig = '';
 export function renderScenes() {

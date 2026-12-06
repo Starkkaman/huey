@@ -11,7 +11,7 @@ docs/design/ — LOCAL ONLY (git-ignored) approved prototype + screenshots of a 
 package.json — npm workspaces (server, web, test/fake-ha) + root scripts (dev, test, lint, build)
 tsconfig.base.json — shared TS options
 eslint.config.js — flat config (typescript-eslint)
-vitest.config.ts — unit tests: server/test, test/fake-ha/test
+vitest.config.ts — unit tests: server/test, test/fake-ha/test, web/test
 repository.yaml — HA add-on repository manifest
 .github/workflows/ci.yml — lint, type-check, unit tests, build, privacy check; UI tests (Playwright); amd64 image build (no push)
 .github/workflows/release.yml — on tag v*: amd64 + aarch64 images (QEMU, build-push-action) → ghcr.io/starkkaman/huey-<arch>:<version> + :latest
@@ -80,6 +80,8 @@ web/ — Vite + TS, no framework (base './' for ingress)
   src/rooms.ts — room cards (bulb dots, mini LED strips), tablet/desktop room rows (same tappable dots), bulb sheet
   src/rows.ts — selection row (summary, Clear + Undo, I/O paddle), options row (harmonies, Colours N popover)
   src/sheets.ts — bottom sheets / side panels, ⋯ menu, scenes list and save
+  src/scene-name.ts — default scene names from the lit colours (hue → word table, warm/cool whites), " 2"/" 3" for duplicates
+  src/room-status.ts — room row on-count text ("3 of 5 on", All on/off, Offline)
   src/effects.ts — Effects pop-up: Lights tab (drift, sync, built-ins), Strip tab (native strip effects, palettes)
   src/settings.ts, src/theme.ts — ⋯ menu (theme auto/day/night via sun, glow, light icons, Settings, Run setup again) round-tripped via the server `settings` message; data-mode theming; starts the wizard
   src/settings-sheet.ts — Settings sheet / right-hand panel: appearance, rooms (order, hide), lights (driver, caps, icon, hide, Test), drivers (status, reload), speed (per-driver rate limits), setup, about
@@ -90,6 +92,7 @@ web/ — Vite + TS, no framework (base './' for ingress)
   src/app.css — styles and day/night tokens
   public/fonts/ — Jost + IBM Plex Mono woff2 with OFL licence files (bundled, no CDN)
   vite.config.ts — dev proxy /api → server
+  test/ — vitest (pure web modules): scene-name.test.ts, room-status.test.ts
 
 test/fake-ha/ — fake Home Assistant for dev and tests
   src/fixture.ts — invented "Demo House" (areas, devices, entities, config entries, states, scenes, sun;
@@ -115,7 +118,7 @@ test/ui/ — Playwright UI tests vs the dev stack (run: pw-node --test test/ui/u
   ui.test.mjs — rooms, selection/Undo, no-shift, desktop row dots, ring spin (fake-HA hues + setMany), strip stops (stored / not supported yet),
                 Strip tab, OKLab arc hull, a11y/layout, fast drag vs rate limit, settings round-trip + hidden lights, effect params,
                 every effect button starts without an error; audit fixes A1–A15 (group dedupe, offline paddle + banner, nearest
-                house dot, white-only drag, keyboard sliders, idle loop, 360 px rows, tour vs ring, hint, reduced motion, copy)
+                house dot, white-only drag, keyboard sliders, idle loop, 360 px rows, tour vs ring, hint, reduced motion, copy); B1 room row on-counts (live), B2 colour scene names (+ duplicates)
   wizard.test.mjs — setup wizard (skip, hide lights, icons, preview sends nothing, Done, tour vs an open sheet at 1440/1024/390) and Settings (Test toast, room order), a11y/layout
 
 tools/dev.mjs — npm run dev: fake HA + server (tsx watch) + Vite

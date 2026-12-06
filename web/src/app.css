@@ -352,6 +352,8 @@ input:focus-visible + .cb{outline:3px solid var(--focus);outline-offset:2px}
 .rr .bd.strip i{height:16px;border-radius:8px}
 .rr .bd.strip.picked::after{inset:10px 3px}
 .rr .offn{padding-left:8px}
+.rr-t{display:flex;flex-direction:column;gap:3px;min-width:0}
+.rr-st{font:400 13px/1.2 var(--ui);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rr-n{display:flex;align-items:center;gap:6px;min-width:0;font:500 15px/1.15 var(--ui);white-space:nowrap}
 .rr-n .nm{overflow:hidden;text-overflow:ellipsis}
 .rr-n .mtag{margin:0;font-size:12px;overflow:hidden;text-overflow:ellipsis}

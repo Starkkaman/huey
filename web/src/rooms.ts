@@ -5,6 +5,7 @@ import { $, $$, el, esc, longPress, shake, toast } from './dom';
 import { I, fixSvg } from './icons';
 import { L, S, avail, canDim, cur, curB, isOn, isStrip, light, roomIds, roomLights, roomOf, rgbL, runOf, shown, stopsOf, visibleRooms } from './state';
 import { cname } from './colour';
+import { roomStatus } from './room-status';
 import type { Light } from './types';
 
 export interface RoomHooks { selChanged(): void; openSheet(id: string): void; fxName(effect: string): string }
@@ -57,7 +58,7 @@ export function buildRooms() {
     c.onclick = () => toggleRoom(r.id, c); longPress(c, () => openBulbs(r.id));
     grid.append(c);
     // Row: checkbox + name (whole room), chevron (bulb sheet), then the dots under the name (single lights).
-    const row = el('div', 'rr', `<button class="rr-main" role="checkbox"><span class="cb">${I.tick}</span><span class="rr-n"><span class="nm"></span><i class="mring" title="Drifting"></i><span class="mtag kick"></span></span></button><button class="rr-more" aria-label="Pick lights in ${esc(r.name)}">›</button><div class="rr-dots"></div>`);
+    const row = el('div', 'rr', `<button class="rr-main" role="checkbox"><span class="cb">${I.tick}</span><span class="rr-t"><span class="rr-n"><span class="nm"></span><i class="mring" title="Drifting"></i><span class="mtag kick"></span></span><span class="rr-st"></span></span></button><button class="rr-more" aria-label="Pick lights in ${esc(r.name)}">›</button><div class="rr-dots"></div>`);
     row.dataset.room = r.id; row.querySelector('.nm')!.textContent = r.name;
     fillDots(row.querySelector('.rr-dots')!, ls);
     (row.querySelector('.rr-main') as HTMLElement).onclick = () => toggleRoom(r.id, row);
@@ -99,6 +100,8 @@ export function renderRooms() {
     c.classList.toggle('lit', !!avg); c.style.setProperty('--tint', avg ? css(avg as [number, number, number], 0.55) : 'transparent');
     const tag = m && !m.drift ? m.name : '';
     for (const e of [c, row]) { e.classList.toggle('drifting', !!m?.drift); const t = e.querySelector('.mtag')!; if (t.textContent !== tag) t.textContent = tag; }
+    const st = roomStatus(ls.filter((l) => avail(l) && shown(l)).length, ids.length), se = row.querySelector('.rr-st')!;
+    if (se.textContent !== st) se.textContent = st;
     row.classList.toggle('dead', !ids.length); row.querySelector('.rr-main')!.setAttribute('aria-checked', part ? 'mixed' : String(n > 0));
     const cb = row.querySelector('.cb')!; cb.classList.toggle('on', n > 0 && !part); cb.classList.toggle('mix', part);
   }
