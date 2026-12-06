@@ -323,9 +323,12 @@ describe('Huey setup wizard and settings', () => {
     const p = await open(1000, 700);
     await p.click('#dotsB'); await p.click('#settingsB');
     await p.waitForSelector('#setSheet.open');
-    const rect = () => p.$eval('#setSheet', (e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right }; });
-    let prev = null; // the sheet slides in: wait until it stops moving
-    const sb = await waitFor(async () => { const r = await rect(), same = prev && r.left === prev.left && r.right === prev.right; prev = r; return same && r; }, T, 'the sheet to settle');
+    // the sheet slides in: wait until its transition is over (two equal samples also match its closed, off-screen
+    // place, 1010..1470 at 1000 px, which passed the panel check below before the slide had begun)
+    const sb = await waitFor(() => p.$eval('#setSheet', (e) => {
+      const r = e.getBoundingClientRect();
+      return e.classList.contains('open') && !e.getAnimations().length && r.right <= innerWidth && { left: r.left, right: r.right };
+    }), T, 'the sheet to settle');
     assert.ok(sb.left > 400 && sb.right > 960, `a right-hand panel (${sb.left}..${sb.right})`);
     await shot(p, 'settings');
     const order = () => p.$$eval('#sRooms .sroom', (es) => es.map((e) => e.dataset.room));
@@ -333,14 +336,26 @@ describe('Huey setup wizard and settings', () => {
     await p.click(`#sRooms .sroom[data-room="${o0[0]}"] .dn`);
     const want = [o0[1], o0[0], ...o0.slice(2)];
     await waitFor(async () => JSON.stringify((await settings()).roomOrder) === JSON.stringify(want), T, 'roomOrder on the server');
-    // drag the last room to the top by its handle
+    // drag the last room to the top by its handle: only once the sheet shows the new order and the handle is the
+    // element under its own centre (an open sheet, no re-render or slide in between), so the press lands on it
+    await waitFor(async () => JSON.stringify(await order()) === JSON.stringify(want), T, 'the sheet to show the new order');
     await p.$eval('#sRooms', (e) => e.scrollIntoView({ block: 'center' }));
-    const last = want.at(-1), gb = await p.$eval(`#sRooms .sroom[data-room="${last}"] .grip`, (e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+    const last = want.at(-1);
+    const gb = await waitFor(() => p.$eval(`#sRooms .sroom[data-room="${last}"] .grip`, (e) => {
+      const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+      return document.querySelector('#setSheet.open') && e.contains(document.elementFromPoint(x, y)) && [x, y];
+    }), T, 'the last room\'s handle under the pointer');
     const top = await p.$eval('#sRooms .sroom', (e) => e.getBoundingClientRect().y);
     await p.mouse.move(...gb); await p.mouse.down();
     for (let k = 1; k <= 10; k++) await p.mouse.move(gb[0], gb[1] + ((top - 10 - gb[1]) * k) / 10);
     await p.mouse.up();
     const want2 = [last, ...want.slice(0, -1)];
+    // first the page's own patch (did the drop happen, and where?), then the server
+    const orders = async () => (await sent(p, 'settings')).map((m) => m.patch?.roomOrder).filter(Boolean);
+    await waitFor(async () => JSON.stringify((await orders()).at(-1)) === JSON.stringify(want2), T, 'the page to send the dragged order').catch(async (e) => {
+      const open = await p.$eval('#setSheet', (s) => s.classList.contains('open'));
+      throw new Error(`${e.message}: sent ${JSON.stringify(await orders())}, want ${JSON.stringify(want2)}, sheet open ${open}, rows ${JSON.stringify(await order())}`);
+    });
     await waitFor(async () => JSON.stringify((await settings()).roomOrder) === JSON.stringify(want2), T, 'dragged order on the server');
     await reload(p);
     const rows = await p.$$eval('#roomList .rr', (es) => es.map((e) => e.dataset.room));
